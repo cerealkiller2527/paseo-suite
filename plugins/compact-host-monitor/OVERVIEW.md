@@ -1,9 +1,11 @@
-Shows compact CPU, memory, rootless GPU, disk, and top-process telemetry for the Paseo daemon host and connected peer machines in the sidebar footer, popover, and Host Fleet screen.
+Shows compact CPU, memory, rootless GPU, network, and disk telemetry for every Paseo daemon running Host Vitals in the sidebar footer, popover, and Host Fleet screen.
 
-The sidebar footer renders a compact metric strip with 2px progress underlines and drops disk first, then GPU, on narrow sidebars. When multiple hosts are online or configured, a host count pill appears on the right. Opening the popover shows host switcher pills, an All hosts overview stacking compact host bars, 3-minute sparklines, macOS memory pressure and cached file bytes, Apple Silicon GPU utilization and memory, disk container usage, and top 5 CPU or RAM consumers.
+The sidebar footer renders a compact metric strip with 2px progress underlines and drops disk first, then GPU, on narrow sidebars. When multiple Paseo hosts are connected, a host count pill appears on the right. Opening the popover shows host switcher pills, an All hosts overview stacking compact host bars, 30-point sparklines, macOS memory pressure and cached file bytes, Apple Silicon or NVIDIA GPU utilization and memory, network RX/TX rates, and disk usage.
 
-On macOS, RAM accounting reads `/usr/bin/vm_stat` and `kern.memorystatus_vm_pressure_level` via `/usr/sbin/sysctl`, and Apple Silicon GPU utilization and memory are read rootlessly from `/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator` without `sudo`. On Linux, CPU, memory, and local block-backed disks are read from `/proc/stat`, `/proc/meminfo`, and `/proc/mounts`, with optional `nvidia-smi` GPU readings when available. Top processes come from `ps` and display sanitized command basenames only.
+Multi-host discovery runs through Paseo's built-in daemon-to-daemon federation over whatever transport Paseo already uses (LAN, Tailscale, or Paseo Relay) without manual peer setup, SSH probing, or separate telemetry ports. Connected Paseo hosts that do not have Host Vitals installed yet appear in the Host Fleet screen with live agent counts and an install prompt.
 
-Requirements: Paseo 0.18.0 or later on macOS or Linux. Multi-host SSH polling requires non-interactive SSH key access (`BatchMode=yes`, `ConnectTimeout=2`) and never prompts for passwords.
+On macOS, memory accounting reads `/usr/bin/vm_stat` and `kern.memorystatus_vm_pressure_level` via `/usr/sbin/sysctl`, network totals read `/usr/sbin/netstat -ibn`, and Apple Silicon GPU utilization and memory are read rootlessly from `/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator`. On Linux, CPU, memory, network, and local block-backed disks are read from `/proc/stat`, `/proc/meminfo`, `/proc/net/dev`, and `/proc/mounts`, with `nvidia-smi` GPU readings when available.
 
-Settings under Settings > Plugins > Host Vitals let you toggle GPU, disk, and top consumers, adjust the sampling interval, toggle automatic discovery of Paseo `ssh://` hosts, add custom SSH or HTTP peer endpoints, and optionally enable a bearer-token-protected `/vitals` JSON HTTP server (off by default).
+Requirements: Paseo 0.19.0 or later on macOS or Linux.
+
+Settings under Settings > Plugins > Host Vitals let you show or hide the sidebar footer strip, toggle GPU and disk metrics in the sidebar, and adjust the sampling interval.

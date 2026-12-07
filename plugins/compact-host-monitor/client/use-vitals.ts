@@ -6,7 +6,7 @@ import {
   type PluginHostSummary,
 } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import {
   DEFAULT_VITALS_SETTINGS,
   hostVitalsSettings,
@@ -16,6 +16,7 @@ import {
   type HostSnapshot,
   type VitalsSettings,
 } from "../shared/vitals";
+import { federation } from "./federation";
 
 export interface AgentCounts {
   activeAgents: number;
@@ -23,19 +24,40 @@ export interface AgentCounts {
   attentionAgents: number;
 }
 
+export type TelemetryStatus = HostSnapshot["status"] | "install-needed";
+
 export interface UnifiedHostEntry {
   id: string;
   label: string;
   hostname: string;
-  source: HostSnapshot["source"] | "paseo-only";
-  telemetryStatus: HostSnapshot["status"] | "unconfigured";
+  telemetryStatus: TelemetryStatus;
   paseoStatus: PluginHostSummary["status"] | null;
-  paseoServerId: string | null;
+  paseoServerId: string;
   activeAgents: number | null;
   totalAgents: number | null;
   attentionAgents: number;
   snapshot: HostSnapshot | null;
   error: string | null;
+}
+
+export interface HostSnapshotResult {
+  snapshot: HostSnapshot | null;
+  error: string | null;
+}
+
+const settingsListeners = new Set<(values: VitalsSettings) => void>();
+
+export function subscribeVitalsSettings(listener: (values: VitalsSettings) => void): () => void {
+  settingsListeners.add(listener);
+  return () => {
+    settingsListeners.delete(listener);
+  };
+}
+
+export function notifyVitalsSettings(values: VitalsSettings): void {
+  for (const listener of settingsListeners) {
+    listener(values);
+  }
 }
 
 export function useVitalsSettingsValues(): VitalsSettings {
@@ -46,73 +68,84 @@ export function useVitalsSettingsValues(): VitalsSettings {
   }, [settings]);
 }
 
-export function useVitalsSnapshot(pollMs = 2000) {
-  const getSnapshot = useRpc(vitalsSnapshotRpc);
-  return useQuery({
-    queryKey: ["compact-host-vitals"],
-    queryFn: () => getSnapshot({}),
-    refetchInterval: pollMs,
-  });
-}
-
-export function useRefreshVitals() {
-  const queryClient = useQueryClient();
-  const refresh = useRpc(refreshVitalsRpc);
-  return useMutation({
-    mutationFn: () => refresh({}),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["compact-host-vitals"] });
-      void queryClient.invalidateQueries({ queryKey: ["compact-host-agents"] });
-    },
-  });
-}
-
-function normalizeName(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/\.local$/i, "");
-}
-
-function matchPaseoHost(
-  snapshot: HostSnapshot,
+function collectUniqueHosts(
   paseoHosts: readonly PluginHostSummary[],
-  usedServerIds: Set<string>,
-): PluginHostSummary | null {
-  if (snapshot.paseoServerId) {
-    const exact = paseoHosts.find(
-      (h) => h.serverId === snapshot.paseoServerId && !usedServerIds.has(h.serverId),
-    );
-    if (exact) return exact;
+  currentHostId: string,
+  currentHostLabel?: string,
+  extraIds: readonly string[] = [],
+): PluginHostSummary[] {
+  const byId = new Map<string, PluginHostSummary>();
+  for (const host of paseoHosts) {
+    if (!byId.has(host.serverId)) byId.set(host.serverId, host);
   }
-
-  const labelNorm = normalizeName(snapshot.label);
-  const hostNorm = normalizeName(snapshot.hostname);
-  for (const h of paseoHosts) {
-    if (usedServerIds.has(h.serverId)) continue;
-    const hNorm = normalizeName(h.label);
-    if (
-      hNorm === labelNorm ||
-      hNorm === hostNorm ||
-      (hostNorm.length > 2 && hNorm.includes(hostNorm)) ||
-      (hNorm.length > 2 && hostNorm.includes(hNorm))
-    ) {
-      return h;
+  if (!byId.has(currentHostId)) {
+    byId.set(currentHostId, {
+      serverId: currentHostId,
+      label: currentHostLabel || currentHostId,
+      status: "online",
+    });
+  }
+  for (const serverId of extraIds) {
+    if (!byId.has(serverId)) {
+      byId.set(serverId, { serverId, label: serverId, status: "online" });
     }
   }
-  return null;
+  const current = byId.get(currentHostId);
+  const rest = [...byId.values()].filter((host) => host.serverId !== currentHostId);
+  return current ? [current, ...rest] : rest;
 }
 
-export function useHostAgentCounts(enabled: boolean): ReadonlyMap<string, AgentCounts> {
+export function buildFleetEntries(input: {
+  paseoHosts: readonly PluginHostSummary[];
+  currentHostId: string;
+  currentHostLabel?: string;
+  federatedIds: ReadonlySet<string>;
+  snapshots: ReadonlyMap<string, HostSnapshotResult>;
+  agentCounts: ReadonlyMap<string, AgentCounts>;
+}): UnifiedHostEntry[] {
+  const hosts = collectUniqueHosts(input.paseoHosts, input.currentHostId, input.currentHostLabel, [
+    ...input.federatedIds,
+  ]);
+
+  return hosts.map((host) => {
+    const result = input.snapshots.get(host.serverId);
+    const snapshot = result?.snapshot ?? null;
+    const error = result?.error ?? snapshot?.error ?? null;
+    const agents = input.agentCounts.get(host.serverId) ?? null;
+
+    let telemetryStatus: TelemetryStatus = "offline";
+    if (snapshot) telemetryStatus = snapshot.status;
+    else if (error || host.status !== "online") telemetryStatus = "offline";
+    else if (!input.federatedIds.has(host.serverId) && host.serverId !== input.currentHostId) {
+      telemetryStatus = "install-needed";
+    } else telemetryStatus = "online";
+
+    const label = host.label || snapshot?.label || host.serverId;
+    return {
+      id: host.serverId,
+      label,
+      hostname: snapshot?.hostname || label,
+      telemetryStatus,
+      paseoStatus: host.status,
+      paseoServerId: host.serverId,
+      activeAgents: agents?.activeAgents ?? null,
+      totalAgents: agents?.totalAgents ?? null,
+      attentionAgents: agents?.attentionAgents ?? 0,
+      snapshot,
+      error,
+    };
+  });
+}
+
+function useHostAgentCounts(enabled: boolean): ReadonlyMap<string, AgentCounts> {
   const hosts = useHosts();
   const onlineIds = hosts
     .filter((host) => host.status === "online")
     .map((host) => host.serverId)
-    .sort();
-  const onlineKey = onlineIds.join(",");
+    .toSorted();
 
   const { data } = useQuery({
-    queryKey: ["compact-host-agents", onlineKey],
+    queryKey: ["compact-host-agents", onlineIds.join(",")],
     enabled: enabled && onlineIds.length > 0,
     refetchInterval: 4000,
     queryFn: async () => {
@@ -125,13 +158,10 @@ export function useHostAgentCounts(enabled: boolean): ReadonlyMap<string, AgentC
             let activeAgents = 0;
             let attentionAgents = 0;
             for (const item of result.entries) {
-              const status = item.agent.status;
-              if (status === "running" || status === "initializing") {
+              if (item.agent.status === "running" || item.agent.status === "initializing") {
                 activeAgents += 1;
               }
-              if (item.agent.requiresAttention) {
-                attentionAgents += 1;
-              }
+              if (item.agent.requiresAttention) attentionAgents += 1;
             }
             return [
               serverId,
@@ -142,109 +172,128 @@ export function useHostAgentCounts(enabled: boolean): ReadonlyMap<string, AgentC
           }
         }),
       );
-      const map: Record<string, AgentCounts> = {};
-      for (const pair of entries) {
-        if (pair) map[pair[0]] = pair[1];
-      }
-      return map;
+      return new Map(entries.filter((pair): pair is [string, AgentCounts] => pair !== null));
     },
   });
 
-  return useMemo(() => {
-    const map = new Map<string, AgentCounts>();
-    if (data) {
-      for (const [key, val] of Object.entries(data)) {
-        map.set(key, val);
-      }
-    }
-    return map;
-  }, [data]);
+  return useMemo(() => data ?? new Map<string, AgentCounts>(), [data]);
 }
 
 export function useUnifiedFleet({
   currentHostId,
+  currentHostLabel,
   pollMs,
   includeAgents,
 }: {
   currentHostId: string;
+  currentHostLabel?: string;
   pollMs: number;
   includeAgents: boolean;
 }) {
   const paseoHosts = useHosts();
-  const vitalsQuery = useVitalsSnapshot(pollMs);
+  useSyncExternalStore(federation.subscribe, federation.snapshot, federation.snapshot);
+  const localSnapshotRpc = useRpc(vitalsSnapshotRpc);
   const agentCounts = useHostAgentCounts(includeAgents);
 
-  const entries = useMemo<UnifiedHostEntry[]>(() => {
-    const data = vitalsQuery.data;
-    if (!data) return [];
+  const federatedKey = federation
+    .list()
+    .map((entry) => entry.serverId)
+    .toSorted()
+    .join(",");
+  const federatedIds = useMemo(
+    () => new Set(federatedKey.length > 0 ? federatedKey.split(",") : []),
+    [federatedKey],
+  );
+  const uniqueHosts = collectUniqueHosts(paseoHosts, currentHostId, currentHostLabel, [
+    ...federatedIds,
+  ]);
+  const queryTargets = uniqueHosts
+    .filter(
+      (host) =>
+        (host.status === "online" && federatedIds.has(host.serverId)) ||
+        host.serverId === currentHostId,
+    )
+    .map((host) => {
+      const endpoint = federation.get(host.serverId);
+      return { serverId: host.serverId, endpoint, generation: endpoint?.generation ?? 0 };
+    })
+    .toSorted((a, b) => a.serverId.localeCompare(b.serverId));
 
-    const usedServerIds = new Set<string>();
-    const list: UnifiedHostEntry[] = [];
+  const targetKey = queryTargets.map((t) => `${t.serverId}:${t.generation}`).join(",");
 
-    const localPaseo = paseoHosts.find((h) => h.serverId === currentHostId) ?? null;
-    if (localPaseo) usedServerIds.add(localPaseo.serverId);
-    const localAgents = agentCounts.get(currentHostId) ?? null;
+  const vitalsQuery = useQuery({
+    queryKey: ["compact-host-vitals", currentHostId, targetKey],
+    refetchInterval: pollMs,
+    placeholderData: (previous) => previous,
+    queryFn: async () => {
+      const pairs = await Promise.all(
+        queryTargets.map(async (target): Promise<[string, HostSnapshotResult]> => {
+          try {
+            const payload = target.endpoint
+              ? await target.endpoint.rpc(vitalsSnapshotRpc, {})
+              : await localSnapshotRpc({});
+            return [target.serverId, { snapshot: payload.host, error: null }];
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            return [
+              target.serverId,
+              { snapshot: null, error: msg.split("\n", 1)[0]?.trim() || "Telemetry unavailable" },
+            ];
+          }
+        }),
+      );
+      return new Map(pairs);
+    },
+  });
 
-    list.push({
-      id: data.local.id,
-      label: localPaseo?.label || data.local.label,
-      hostname: data.local.hostname,
-      source: "local",
-      telemetryStatus: data.local.status,
-      paseoStatus: localPaseo?.status ?? "online",
-      paseoServerId: currentHostId,
-      activeAgents: localAgents?.activeAgents ?? null,
-      totalAgents: localAgents?.totalAgents ?? null,
-      attentionAgents: localAgents?.attentionAgents ?? 0,
-      snapshot: data.local,
-      error: data.local.error,
-    });
+  const entries = useMemo(
+    () =>
+      buildFleetEntries({
+        paseoHosts,
+        currentHostId,
+        currentHostLabel,
+        federatedIds,
+        snapshots: vitalsQuery.data ?? new Map<string, HostSnapshotResult>(),
+        agentCounts,
+      }),
+    [vitalsQuery.data, paseoHosts, currentHostId, currentHostLabel, federatedIds, agentCounts],
+  );
 
-    for (const peer of data.peers) {
-      const matched = matchPaseoHost(peer, paseoHosts, usedServerIds);
-      if (matched) usedServerIds.add(matched.serverId);
-      const agents = matched ? (agentCounts.get(matched.serverId) ?? null) : null;
-      list.push({
-        id: peer.id,
-        label: peer.label || matched?.label || peer.hostname,
-        hostname: peer.hostname,
-        source: peer.source,
-        telemetryStatus: peer.status,
-        paseoStatus: matched?.status ?? null,
-        paseoServerId: matched?.serverId ?? peer.paseoServerId,
-        activeAgents: agents?.activeAgents ?? null,
-        totalAgents: agents?.totalAgents ?? null,
-        attentionAgents: agents?.attentionAgents ?? 0,
-        snapshot: peer,
-        error: peer.error,
-      });
-    }
+  return { entries, paseoHosts, vitalsQuery };
+}
 
-    for (const host of paseoHosts) {
-      if (usedServerIds.has(host.serverId)) continue;
-      const agents = agentCounts.get(host.serverId) ?? null;
-      list.push({
-        id: `paseo-host:${host.serverId}`,
-        label: host.label,
-        hostname: host.label,
-        source: "paseo-only",
-        telemetryStatus: "unconfigured",
-        paseoStatus: host.status,
-        paseoServerId: host.serverId,
-        activeAgents: agents?.activeAgents ?? null,
-        totalAgents: agents?.totalAgents ?? null,
-        attentionAgents: agents?.attentionAgents ?? 0,
-        snapshot: null,
-        error: null,
-      });
-    }
+export function useRefreshVitals(currentHostId: string) {
+  const queryClient = useQueryClient();
+  const paseoHosts = useHosts();
+  const localRefreshRpc = useRpc(refreshVitalsRpc);
 
-    return list;
-  }, [vitalsQuery.data, paseoHosts, agentCounts, currentHostId]);
+  return useMutation({
+    mutationFn: async () => {
+      const onlineIds = new Set(
+        paseoHosts.filter((host) => host.status === "online").map((host) => host.serverId),
+      );
+      onlineIds.add(currentHostId);
 
-  return {
-    entries,
-    paseoHosts,
-    vitalsQuery,
-  };
+      const calls = [...onlineIds]
+        .map((serverId) => {
+          const endpoint = federation.get(serverId);
+          if (endpoint) return endpoint.rpc(refreshVitalsRpc, {});
+          if (serverId === currentHostId) return localRefreshRpc({});
+          return null;
+        })
+        .filter((call): call is Promise<{ ok: boolean }> => call !== null);
+
+      const results = await Promise.allSettled(calls);
+      await queryClient.invalidateQueries({ queryKey: ["compact-host-vitals"] });
+      await queryClient.invalidateQueries({ queryKey: ["compact-host-agents"] });
+      const failed = results.find(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      );
+      if (failed) {
+        throw failed.reason instanceof Error
+          ? failed.reason
+          : new Error("Failed to refresh one or more hosts");
+      }
+    },
+  });
 }

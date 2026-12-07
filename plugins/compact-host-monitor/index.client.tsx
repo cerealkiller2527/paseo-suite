@@ -1,15 +1,19 @@
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
+import { registerHost } from "./client/federation";
 import { FleetScreen } from "./client/fleet-screen";
 import { SettingsScreen } from "./client/settings-screen";
 import { SidebarVitalsItem } from "./client/sidebar";
+import { contributeSidebar } from "./client/sidebar-visibility";
 import { FLEET_SCREEN_ID, SETTINGS_SCREEN_ID } from "./shared/vitals";
 
 export default function contribute(client: PluginClientContext) {
+  const releaseHost = registerHost(client);
+
   const openSettings = () => {
     try {
       client.openSettings(SETTINGS_SCREEN_ID);
     } catch {
-      // Ignore if host cannot open plugin settings screen directly.
+      // Ignore if host does not support opening plugin settings directly.
     }
   };
 
@@ -23,11 +27,7 @@ export default function contribute(client: PluginClientContext) {
     Component: FleetPage,
   });
 
-  const removeSidebar = client.addSidebarFooterItem({
-    id: "host-vitals",
-    title: "Host Vitals",
-    Component: SidebarVitalsItem,
-  });
+  const disposeSidebar = contributeSidebar(client, SidebarVitalsItem);
 
   const removeSettings = client.addSettingsScreen({
     id: SETTINGS_SCREEN_ID,
@@ -50,7 +50,8 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     removeCommand();
     removeSettings();
-    removeSidebar();
+    disposeSidebar();
     removeScreen();
+    releaseHost();
   };
 }

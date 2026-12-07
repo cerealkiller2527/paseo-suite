@@ -1,26 +1,20 @@
-import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useCallback, useState } from "react";
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { FLEET_SCREEN_ID, type HostSnapshot, type VitalsSettings } from "../shared/vitals";
 import {
-  Pressable,
-  Text,
-  View,
-  type LayoutChangeEvent,
-  type PressableStateCallbackType,
-} from "react-native";
-import type { HostSnapshot, VitalsSettings } from "../shared/vitals";
-import { formatPercent } from "./format";
-import {
-  MicroBar,
+  formatPercent,
   memoryPercent,
   memorySeverity,
   percentSeverity,
   severityColor,
   sumDisks,
   type Severity,
-} from "./metrics";
+} from "./format";
+import { MicroBar } from "./metrics";
 import { VitalsPopover } from "./popover";
+import { tabular } from "./theme";
 import { useUnifiedFleet, useVitalsSettingsValues } from "./use-vitals";
 
 const ICON_SIZE = 12;
@@ -28,7 +22,6 @@ const FONT_SIZE = 10.5;
 const ICON_GAP = 3;
 const METRIC_GAP = 6;
 const ESTIMATED_SLOT_WIDTH = Math.ceil(FONT_SIZE * 2.55);
-const SLOT_TEMPLATES = ["100%"];
 const HOST_BADGE_ESTIMATE_WIDTH = 24;
 
 type MetricKey = "cpu" | "memory" | "gpu" | "disk";
@@ -60,7 +53,6 @@ function buildMetrics(snapshot: HostSnapshot, settings: VitalsSettings): Sidebar
       severity: memorySeverity(snapshot.memory),
     },
   ];
-
   if (settings.showGpuInSidebar && snapshot.gpu !== null) {
     metrics.push({
       key: "gpu",
@@ -70,7 +62,6 @@ function buildMetrics(snapshot: HostSnapshot, settings: VitalsSettings): Sidebar
       severity: percentSeverity(snapshot.gpu.devicePercent),
     });
   }
-
   if (settings.showDiskInSidebar && snapshot.disks.length > 0) {
     const disk = sumDisks(snapshot.disks);
     metrics.push({
@@ -81,14 +72,7 @@ function buildMetrics(snapshot: HostSnapshot, settings: VitalsSettings): Sidebar
       severity: percentSeverity(disk.percent),
     });
   }
-
   return metrics;
-}
-
-function estimateLineWidth(count: number, slotWidth: number): number {
-  if (count <= 0) return 0;
-  const itemWidth = ICON_SIZE + ICON_GAP + slotWidth;
-  return count * itemWidth + Math.max(count - 1, 0) * METRIC_GAP;
 }
 
 function chooseVisibleMetrics(
@@ -98,14 +82,12 @@ function chooseVisibleMetrics(
   hostCount: number,
 ): readonly SidebarMetric[] {
   if (availableWidth === null) return metrics;
-  const reserveBadge = hostCount > 1 ? HOST_BADGE_ESTIMATE_WIDTH : 0;
-  const budget = Math.max(availableWidth - reserveBadge, 0);
-
+  const budget = Math.max(availableWidth - (hostCount > 1 ? HOST_BADGE_ESTIMATE_WIDTH : 0), 0);
   let shown = metrics;
   for (const drop of DROP_ORDER) {
-    if (estimateLineWidth(shown.length, slotWidth) <= budget) {
-      return shown;
-    }
+    const itemWidth = ICON_SIZE + ICON_GAP + slotWidth;
+    const width = shown.length * itemWidth + Math.max(shown.length - 1, 0) * METRIC_GAP;
+    if (width <= budget) return shown;
     shown = shown.filter((m) => m.key !== drop);
   }
   return shown;
@@ -123,44 +105,61 @@ function describeStats(snapshot: HostSnapshot, hostCount: number): string {
   return `Host vitals: ${parts.join(", ")}`;
 }
 
-function triggerStyle(theme: PluginTheme) {
-  return ({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({
-    width: "100%" as const,
-    flexDirection: "row" as const,
-    alignItems: "center" as const,
-    overflow: "hidden" as const,
-    minHeight: 22,
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 6,
-    backgroundColor: hovered ? theme.colors.surface2 : undefined,
-  });
-}
-
-function layoutWidth(event: LayoutChangeEvent): number {
-  return event.nativeEvent.layout.width;
-}
-
-export function SidebarVitalsItem({ theme, host, openPopover }: PluginSidebarItemProps) {
+export function SidebarVitalsItem({
+  theme,
+  host,
+  layout,
+  currentScreen,
+  openPopover,
+}: PluginSidebarItemProps) {
   const settings = useVitalsSettingsValues();
   const { entries, vitalsQuery } = useUnifiedFleet({
     currentHostId: host.id,
+    currentHostLabel: host.label,
     pollMs: settings.sampleIntervalMs,
     includeAgents: false,
   });
 
   const [available, setAvailable] = useState<number | null>(null);
   const [measuredSlot, setMeasuredSlot] = useState<number | null>(null);
-  const onAvailable = useCallback((e: LayoutChangeEvent) => setAvailable(layoutWidth(e)), []);
+  const onAvailable = useCallback(
+    (e: LayoutChangeEvent) => setAvailable(e.nativeEvent.layout.width),
+    [],
+  );
   const onTemplate = useCallback((e: LayoutChangeEvent) => {
-    const width = Math.ceil(layoutWidth(e));
-    setMeasuredSlot((current) => Math.max(current ?? 0, width));
+    setMeasuredSlot((current) => Math.max(current ?? 0, Math.ceil(e.nativeEvent.layout.width)));
   }, []);
 
-  const local = vitalsQuery.data?.local;
-  if (!local) return null;
-
+  const currentEntry = entries.find((entry) => entry.id === host.id) ?? entries[0];
+  const local = currentEntry?.snapshot ?? null;
   const hostCount = entries.length;
+  const isFleetActive = currentScreen?.screenId === FLEET_SCREEN_ID;
+
+  if (!local || layout.compact) {
+    let trailingText = "...";
+    let trailingColor = theme.colors.foregroundMuted;
+    if (local) {
+      const base = `${formatPercent(local.current.cpuPercent)} · ${formatPercent(memoryPercent(local.memory))}`;
+      trailingText = hostCount > 1 ? `${base} · ${hostCount}` : base;
+    } else if (!vitalsQuery.isPending) {
+      trailingText = currentEntry?.telemetryStatus === "install-needed" ? "install" : "offline";
+      trailingColor = theme.colors.statusWarning;
+    }
+    return (
+      <SidebarRow
+        icon="Activity"
+        label={currentEntry?.label ?? host.label}
+        active={isFleetActive}
+        onPress={() => openPopover(VitalsPopover)}
+        trailing={
+          <Text numberOfLines={1} style={[tabular, { fontSize: 11, color: trailingColor }]}>
+            {trailingText}
+          </Text>
+        }
+      />
+    );
+  }
+
   const hasHostIssue = entries.some(
     (entry) =>
       entry.telemetryStatus === "offline" ||
@@ -180,27 +179,23 @@ export function SidebarVitalsItem({ theme, host, openPopover }: PluginSidebarIte
       accessibilityRole="button"
       accessibilityLabel={describeStats(local, hostCount)}
       onPress={() => openPopover(VitalsPopover)}
-      style={triggerStyle(theme)}
+      style={(state) => [
+        styles.trigger,
+        (state as { hovered?: boolean }).hovered
+          ? { backgroundColor: theme.colors.surface2 }
+          : null,
+      ]}
     >
-      <View
-        onLayout={onAvailable}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          flexDirection: "row",
-          alignItems: "center",
-          overflow: "hidden",
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: METRIC_GAP }}>
+      <View onLayout={onAvailable} style={styles.stripRow}>
+        <View style={styles.metricsRow}>
           {visible.map((metric) => {
-            const textColor =
+            const toneColor =
               metric.severity !== "normal"
                 ? severityColor(theme, metric.severity)
                 : theme.colors.foreground;
             return (
-              <View key={metric.key} style={{ gap: 1 }}>
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <View key={metric.key} style={styles.metricCol}>
+                <View style={styles.metricLine}>
                   <Icon
                     name={metric.icon}
                     size={ICON_SIZE}
@@ -212,49 +207,26 @@ export function SidebarVitalsItem({ theme, host, openPopover }: PluginSidebarIte
                   />
                   <Text
                     numberOfLines={1}
-                    style={{
-                      width: slotWidth,
-                      marginLeft: ICON_GAP,
-                      textAlign: "right",
-                      fontSize: FONT_SIZE,
-                      lineHeight: 13,
-                      color: textColor,
-                      fontVariant: ["tabular-nums"],
-                    }}
+                    style={[tabular, styles.metricValue, { width: slotWidth, color: toneColor }]}
                   >
                     {metric.text}
                   </Text>
                 </View>
-                <MicroBar
-                  theme={theme}
-                  percent={metric.percent}
-                  severity={metric.severity}
-                  height={2}
-                  calm
-                />
+                <MicroBar theme={theme} percent={metric.percent} severity={metric.severity} calm />
               </View>
             );
           })}
         </View>
 
         {hostCount > 1 ? (
-          <View
-            style={{
-              marginLeft: "auto",
-              paddingHorizontal: 4,
-              paddingVertical: 1,
-              borderRadius: 4,
-              backgroundColor: theme.colors.surface2,
-            }}
-          >
+          <View style={[styles.hostBadge, { backgroundColor: theme.colors.surface2 }]}>
             <Text
               numberOfLines={1}
-              style={{
-                fontSize: 9.5,
-                lineHeight: 12,
-                color: hasHostIssue ? theme.colors.statusWarning : theme.colors.foregroundMuted,
-                fontVariant: ["tabular-nums"],
-              }}
+              style={[
+                tabular,
+                styles.hostBadgeText,
+                { color: hasHostIssue ? theme.colors.statusWarning : theme.colors.foregroundMuted },
+              ]}
             >
               ·{hostCount}
             </Text>
@@ -266,23 +238,40 @@ export function SidebarVitalsItem({ theme, host, openPopover }: PluginSidebarIte
         pointerEvents="none"
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        style={{ position: "absolute", top: 0, left: 0, width: 1000, opacity: 0 }}
+        style={styles.measureBox}
       >
-        {SLOT_TEMPLATES.map((template) => (
-          <Text
-            key={template}
-            onLayout={onTemplate}
-            style={{
-              alignSelf: "flex-start",
-              fontSize: FONT_SIZE,
-              lineHeight: 13,
-              fontVariant: ["tabular-nums"],
-            }}
-          >
-            {template}
-          </Text>
-        ))}
+        <Text onLayout={onTemplate} style={[tabular, styles.measureText]}>
+          100%
+        </Text>
       </View>
     </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  trigger: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    overflow: "hidden",
+    minHeight: 24,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 6,
+  },
+  stripRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    overflow: "hidden",
+  },
+  metricsRow: { flexDirection: "row", alignItems: "center", gap: METRIC_GAP },
+  metricCol: { gap: 1 },
+  metricLine: { flexDirection: "row", alignItems: "center" },
+  metricValue: { marginLeft: ICON_GAP, textAlign: "right", fontSize: FONT_SIZE, lineHeight: 13 },
+  hostBadge: { marginLeft: "auto", paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4 },
+  hostBadgeText: { fontSize: 9.5, lineHeight: 12 },
+  measureBox: { position: "absolute", top: 0, left: 0, width: 1000, opacity: 0 },
+  measureText: { alignSelf: "flex-start", fontSize: FONT_SIZE, lineHeight: 13 },
+});
