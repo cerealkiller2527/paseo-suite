@@ -27,18 +27,20 @@ Every custom plugin closes one concrete gap between raw Paseo + third-party plug
 
 ## Sprint roadmap (Scrum on GitHub Projects v2)
 
-### Sprint 0: Foundation, Standards, GitHub Sprints, and Clean Baseline
+Tracked on [Paseo Suite Sprints](https://github.com/users/cerealkiller2527/projects/4) (GitHub Project #4) with Scrum milestones, story points, and epics (#4 through #22).
 
-- Create `/Users/madhavlodha/dev/paseo-suite` and `cerealkiller2527/paseo-suite`.
-- Set up `CLAUDE.md`, `AGENTS.md`, `docs/`, `templates/paseo-kit/`, `scripts/check-paseo-rubric.mjs`, `scripts/sync-kit.mjs`, `scripts/qa-mount.sh`, CI, and Stage 1 of the Paseo release watcher (`paseo-upstream-watch.yml` checking stable `getpaseo/paseo` releases).
-- Import baseline `compact-host-monitor` and `native-sidechat` without breaking runtime behavior.
-- Seed GitHub Milestones, Issues, and GitHub Projects v2 Sprint board (`Sprint`, `Points`, `Epic`).
-- Register `Paseo Suite` as a real git project in Paseo, strip cosmetic overrides in `better-paseo` (`accent: "host"`, `enhancedUserBubble: false`), reload `genui` (`autoInstructions: false`), and remove `paseo-canvas` and `paseo-sidechat`.
+### Sprint 0: Foundation, Standards, GitHub Sprints, and Clean Baseline (Done)
 
-### Sprint 1: `compact-host-monitor` v2 and `native-sidechat` v2
+- Created `/Users/madhavlodha/dev/paseo-suite` and `cerealkiller2527/paseo-suite` (#4).
+- Set up `CLAUDE.md`, `AGENTS.md`, `docs/`, `templates/paseo-kit/`, `scripts/check-paseo-rubric.mjs`, `scripts/sync-kit.mjs`, `scripts/qa-mount.sh`, CI, and Stage 1 of the Paseo release watcher (`paseo-upstream-watch.yml` checking stable `getpaseo/paseo` releases) (#5).
+- Imported baseline `compact-host-monitor` and `native-sidechat` cleanly onto `main` (#6).
+- Seeded GitHub Milestones, Issues (#4-#22), and the GitHub Projects v2 Sprint board (`Sprint`, `Points`, `Epic`).
+- Registered `paseo-suite` in Paseo, stripped cosmetic overrides in `better-paseo` (`accent: "host"`, `enhancedUserBubble: false`), disabled `genui` auto-instructions, and removed `paseo-canvas` and `paseo-sidechat` (#6).
 
-- **`compact-host-monitor` v2:** Delete `processes.ts`, `ssh-probe.ts`, `http-server.ts`, and `peers.ts`. Use Paseo daemon-to-daemon federation (`tomgrin10/transfer` pattern) so MacBook and Mac Mini appear in one panel over whatever transport Paseo uses (LAN, Tailscale, Relay). Keep rootless Apple Silicon `ioreg` GPU stats + Linux `nvidia-smi`. Rebuild UI on `docs/design-system.md` + `client/theme.ts` with full Vitest coverage.
-- **`native-sidechat` v2:** Break up oversized panel code into clean components on `client/theme.ts`, add web `Enter`/`Shift+Enter`/`Esc` handling, strict FIFO queue while streaming, clean subprocess Stop cleanup, context budget trimming, and a client reference bus so `native-chat-ux` can send passages into Sidechat.
+### Sprint 1: `compact-host-monitor` v2 and `native-sidechat` v2 (Done)
+
+- **`compact-host-monitor` v2 (#7):** Removed `processes.ts`, `ssh-probe.ts`, `http-server.ts`, and `peers.ts`. Implemented Paseo daemon-to-daemon federation (`useHosts()` + client-realm RPC registry keyed by `$PASEO_HOME/server-id`) so connected hosts appear together in one panel over LAN, Tailscale, or Relay. Kept rootless Apple Silicon `ioreg` GPU stats + Linux `nvidia-smi`, rebuilt the UI on `@getpaseo/plugin/client/ui` + `client/theme.ts`, and added Vitest suites.
+- **`native-sidechat` v2 (#8):** Split the panel into small modules on `@getpaseo/plugin/client/ui` + `client/theme.ts`, added web `Enter`/`Shift+Enter`/`Escape` shortcuts, strict FIFO queueing, clean stop/cleanup, context budget clipping, 1-click Copy Answer, and a global `Symbol.for("paseo-suite.sidechat-bus.v1")` reference bus with Vitest coverage.
 
 ### Sprint 2: `native-chat-ux` (Orchestration, Persistent Questions, Quotes, Turn Controls)
 
