@@ -1,0 +1,9 @@
+{
+  "id": "compact-host-monitor",
+  "name": "Host Vitals",
+  "description": "Ultra-compact multi-host system, rootless Apple Silicon GPU, and top-consumer monitor for Paseo.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.0"
+  }
+}

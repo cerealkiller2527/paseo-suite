@@ -1,0 +1,9 @@
+{
+  "id": "native-sidechat",
+  "name": "Sidechat",
+  "description": "Ask quick side questions (/btw) or run focused side tasks (/side) on any enabled provider with live streaming, queued follow-ups, and one-click composer handoff without polluting your main agent.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.0"
+  }
+}
