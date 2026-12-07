@@ -1,16 +1,128 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import type { SidechatReference, SidechatTurn } from "../shared/contracts";
 import type { SidechatMode } from "../shared/settings";
-import type { SidechatTurn } from "../shared/contracts";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
-const MAX_CHARS_PER_MESSAGE = 1600;
-const MAX_TOTAL_CHARS = 12000;
+export const MAX_CHARS_PER_MESSAGE = 1600;
+export const MAX_TOTAL_CHARS = 12000;
 
 function truncate(text: string, maxChars: number): string {
   const trimmed = text.trim();
+  if (maxChars <= 0) return "";
   if (trimmed.length <= maxChars) return trimmed;
-  return `${trimmed.slice(0, maxChars)}...`;
+  if (maxChars <= 3) return trimmed.slice(0, maxChars);
+  return `${trimmed.slice(0, maxChars - 3)}...`;
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function joinBlocksWithinBudget(blocks: readonly string[], maxChars: number): string {
+  if (maxChars <= 0 || blocks.length === 0) return "";
+  const selected: string[] = [];
+  let used = 0;
+
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i]?.trim();
+    if (!block) continue;
+
+    if (selected.length === 0) {
+      const fitted = block.length > maxChars ? truncate(block, maxChars) : block;
+      selected.unshift(fitted);
+      used = fitted.length;
+      continue;
+    }
+
+    const nextUsed = used + 2 + block.length;
+    if (nextUsed > maxChars) break;
+    selected.unshift(block);
+    used = nextUsed;
+  }
+
+  return selected.join("\n\n");
+}
+
+function fitContextBudget(
+  digest: string,
+  historyBlocks: readonly string[],
+  maxBudget = MAX_TOTAL_CHARS,
+): { digest: string; history: string } {
+  const cleanDigest = digest.trim();
+  if (historyBlocks.length === 0) {
+    const blocks = cleanDigest ? cleanDigest.split(/\n\n+/) : [];
+    return { digest: joinBlocksWithinBudget(blocks, maxBudget), history: "" };
+  }
+
+  // Reserve at least 45% of the context budget for recent sidechat turns on recovery.
+  const minHistoryShare = Math.floor(maxBudget * 0.45);
+  const historyCap = Math.max(minHistoryShare, maxBudget - cleanDigest.length);
+  const history = joinBlocksWithinBudget(historyBlocks, historyCap);
+
+  const separatorCost = history.length > 0 ? 2 : 0;
+  const remainingForDigest = Math.max(0, maxBudget - history.length - separatorCost);
+  const digestBlocks = cleanDigest ? cleanDigest.split(/\n\n+/) : [];
+  const boundedDigest = joinBlocksWithinBudget(digestBlocks, remainingForDigest);
+
+  return { digest: boundedDigest, history };
+}
+
+export function formatReferenceBlock(reference: SidechatReference): string {
+  const labelAttr = `label="${escapeXmlAttr(reference.label)}"`;
+  const trimmedSource = reference.source?.trim();
+  const sourceAttr = trimmedSource ? ` source="${escapeXmlAttr(trimmedSource)}"` : "";
+  return `<reference ${labelAttr}${sourceAttr}>\n${reference.quote.trim()}\n</reference>`;
+}
+
+export function formatFollowupPrompt(
+  userPrompt: string,
+  mode: SidechatMode,
+  reference?: SidechatReference,
+): string {
+  if (!reference) return userPrompt;
+  const tag = mode === "task" ? "task" : "question";
+  return `${formatReferenceBlock(reference)}\n\n<${tag}>\n${userPrompt}\n</${tag}>`;
+}
+
+function renderPromptSections(
+  digest: string,
+  history: string,
+  userPrompt: string,
+  mode: SidechatMode,
+  reference?: SidechatReference,
+): string {
+  const contextSection = digest
+    ? `Recent main-session context (oldest to newest):\n\n<main_context>\n${digest}\n</main_context>\n\n`
+    : "No prior main-session context was available. Answer based directly on the prompt below.\n\n";
+  const historySection = history
+    ? `Prior sidechat history:\n\n<sidechat_history>\n${history}\n</sidechat_history>\n\n`
+    : "";
+  const refSection = reference ? `${formatReferenceBlock(reference)}\n\n` : "";
+
+  if (mode === "task") {
+    return (
+      `${contextSection}${historySection}${refSection}` +
+      `Side task from the user:\n\n<task>\n${userPrompt}\n</task>\n\n` +
+      `Instructions:\n` +
+      `- Complete this side task cleanly in the workspace while keeping changes tightly scoped to what was asked.\n` +
+      `- Report what you did, any files changed, and key findings concisely in Markdown.`
+    );
+  }
+
+  return (
+    `${contextSection}${historySection}${refSection}` +
+    `Side question from the user:\n\n<question>\n${userPrompt}\n</question>\n\n` +
+    `Instructions:\n` +
+    `- Answer directly and concisely in Markdown.\n` +
+    `- Stay read-only: do not modify files, create files, or run mutating commands. Rely on the context above and only use read-only inspection if truly needed.`
+  );
 }
 
 interface TurnBucket {
@@ -19,9 +131,6 @@ interface TurnBucket {
   toolNames: string[];
 }
 
-/**
- * Reads the last N turns from the main agent timeline without mutating anything.
- */
 export async function buildMainContextDigest(
   paseo: PaseoApi,
   agentId: string,
@@ -71,33 +180,20 @@ export async function buildMainContextDigest(
     }
 
     const recentTurns = buckets.slice(-clampedTurns);
-    const renderedBlocks: string[] = [];
-    let totalChars = 0;
-
-    for (let i = recentTurns.length - 1; i >= 0; i -= 1) {
-      const turn = recentTurns[i];
-      if (!turn) continue;
+    const blocks: string[] = [];
+    for (const turn of recentTurns) {
       const parts: string[] = [];
-      if (turn.userText) {
-        parts.push(`User: ${turn.userText}`);
-      }
+      if (turn.userText) parts.push(`User: ${turn.userText}`);
       if (turn.assistantTexts.length > 0) {
         const merged = truncate(turn.assistantTexts.join("\n\n"), MAX_CHARS_PER_MESSAGE);
         parts.push(`Assistant: ${merged}`);
       } else if (turn.toolNames.length > 0) {
         parts.push(`Assistant tools: ${turn.toolNames.join(", ")}`);
       }
-      if (parts.length === 0) continue;
-
-      const block = parts.join("\n");
-      if (totalChars + block.length > MAX_TOTAL_CHARS && renderedBlocks.length > 0) {
-        break;
-      }
-      totalChars += block.length + 2;
-      renderedBlocks.unshift(block);
+      if (parts.length > 0) blocks.push(parts.join("\n"));
     }
 
-    return renderedBlocks.join("\n\n");
+    return joinBlocksWithinBudget(blocks, MAX_TOTAL_CHARS);
   } catch (error) {
     console.error("[native-sidechat] failed to read main agent context", error);
     return "";
@@ -108,28 +204,10 @@ export function buildInitialSidePrompt(
   digest: string,
   userPrompt: string,
   mode: SidechatMode,
+  reference?: SidechatReference,
 ): string {
-  const contextSection = digest
-    ? `Recent main-session context (oldest to newest):\n\n<main_context>\n${digest}\n</main_context>\n\n`
-    : "No prior main-session context was available. Answer based directly on the prompt below.\n\n";
-
-  if (mode === "task") {
-    return (
-      `${contextSection}` +
-      `Side task from the user:\n\n<task>\n${userPrompt}\n</task>\n\n` +
-      `Instructions:\n` +
-      `- Complete this side task cleanly in the workspace while keeping changes tightly scoped to what was asked.\n` +
-      `- Report what you did, any files changed, and key findings concisely in Markdown.`
-    );
-  }
-
-  return (
-    `${contextSection}` +
-    `Side question from the user:\n\n<question>\n${userPrompt}\n</question>\n\n` +
-    `Instructions:\n` +
-    `- Answer directly and concisely in Markdown.\n` +
-    `- Stay read-only: do not modify files, create files, or run mutating commands. Rely on the context above and only use read-only inspection if truly needed.`
-  );
+  const fitted = fitContextBudget(digest, [], MAX_TOTAL_CHARS);
+  return renderPromptSections(fitted.digest, "", userPrompt, mode, reference);
 }
 
 export function buildRecoveryPrompt(
@@ -137,19 +215,25 @@ export function buildRecoveryPrompt(
   priorTurns: readonly SidechatTurn[],
   currentPrompt: string,
   mode: SidechatMode,
+  reference?: SidechatReference,
 ): string {
-  const historyLines: string[] = [];
+  const historyBlocks: string[] = [];
   for (const turn of priorTurns.slice(-6)) {
+    const parts: string[] = [];
+    if (turn.reference) {
+      parts.push(
+        `Side Ref (${truncate(turn.reference.label, 80)}): ${truncate(turn.reference.quote, 300)}`,
+      );
+    }
     if (turn.prompt) {
-      historyLines.push(`Side User: ${truncate(turn.prompt, 800)}`);
+      parts.push(`Side User: ${truncate(turn.prompt, 800)}`);
     }
     if (turn.answer) {
-      historyLines.push(`Side Assistant: ${truncate(turn.answer, 1000)}`);
+      parts.push(`Side Assistant: ${truncate(turn.answer, 1000)}`);
     }
+    if (parts.length > 0) historyBlocks.push(parts.join("\n"));
   }
-  const historyBlock =
-    historyLines.length > 0
-      ? `\n\nPrior sidechat history:\n\n<sidechat_history>\n${historyLines.join("\n\n")}\n</sidechat_history>`
-      : "";
-  return buildInitialSidePrompt(`${digest}${historyBlock}`.trim(), currentPrompt, mode);
+
+  const fitted = fitContextBudget(digest, historyBlocks, MAX_TOTAL_CHARS);
+  return renderPromptSections(fitted.digest, fitted.history, currentPrompt, mode, reference);
 }

@@ -38,7 +38,7 @@ function normalizeModels(
   }
 
   const selectable = rawModels.filter((model) => model.isSelectable !== false);
-  const sorted = [...selectable].sort((a, b) => {
+  const sorted = selectable.toSorted((a, b) => {
     const aLegacy = a.legacy === true ? 1 : 0;
     const bLegacy = b.legacy === true ? 1 : 0;
     if (aLegacy !== bLegacy) return aLegacy - bLegacy;

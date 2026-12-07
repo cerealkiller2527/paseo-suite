@@ -3,7 +3,11 @@ import type {
   PluginClientContext,
   PluginWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { emitSidechatIntent } from "./client/events";
+import {
+  emitSidechatIntent,
+  subscribeSidechatIntent,
+  type SidechatPanelIntent,
+} from "./client/events";
 import { SidechatPanel } from "./client/panel";
 import { SidechatSettingsScreen } from "./client/settings";
 import { sidechatSendRpc } from "./shared/contracts";
@@ -19,7 +23,10 @@ function openSidechatPanel(workspaceLayout: PluginWorkspaceLayout, agentId: stri
   }
 }
 
-function startComposerPills(client: PluginClientContext): () => void {
+function startComposerPills(
+  client: PluginClientContext,
+  onOpen: (workspaceLayout: PluginWorkspaceLayout, intent: SidechatPanelIntent) => void,
+): () => void {
   const registrations = new Map<string, { workspaceId: string; pill: PluginButtonRegistration }>();
   let disposed = false;
   let releaseSubscription: (() => Promise<void>) | null = null;
@@ -60,8 +67,7 @@ function startComposerPills(client: PluginClientContext): () => void {
         behavior: {
           kind: "action",
           onPress() {
-            openSidechatPanel(client.workspaceLayout(workspaceId), agentId);
-            emitSidechatIntent({ agentId, focusInput: true });
+            onOpen(client.workspaceLayout(workspaceId), { agentId, focusInput: true });
           },
         },
       },
@@ -126,6 +132,28 @@ function startComposerPills(client: PluginClientContext): () => void {
 
 export default function contribute(client: PluginClientContext) {
   const cleanups: Array<() => void> = [];
+  let openingLocally = false;
+
+  const openLocally = (workspaceLayout: PluginWorkspaceLayout, intent: SidechatPanelIntent) => {
+    openingLocally = true;
+    try {
+      openSidechatPanel(workspaceLayout, intent.agentId);
+      emitSidechatIntent(intent);
+    } finally {
+      openingLocally = false;
+    }
+  };
+
+  cleanups.push(
+    subscribeSidechatIntent((intent) => {
+      if (openingLocally || !intent.workspaceId) return;
+      try {
+        openSidechatPanel(client.workspaceLayout(intent.workspaceId), intent.agentId);
+      } catch {
+        // Workspace layout may not be available on this client yet.
+      }
+    }),
+  );
 
   cleanups.push(
     client.addAgentPanel({
@@ -145,12 +173,11 @@ export default function contribute(client: PluginClientContext) {
       context: "agent",
       async onSubmit({ args, agent, rpc, workspaceLayout }) {
         const prompt = args.trim();
-        openSidechatPanel(workspaceLayout, agent.id);
         if (!prompt) {
-          emitSidechatIntent({ agentId: agent.id, mode: "ask", focusInput: true });
+          openLocally(workspaceLayout, { agentId: agent.id, mode: "ask", focusInput: true });
           return;
         }
-        emitSidechatIntent({ agentId: agent.id, mode: "ask" });
+        openLocally(workspaceLayout, { agentId: agent.id, mode: "ask" });
         await rpc(sidechatSendRpc, {
           agentId: agent.id,
           prompt,
@@ -168,12 +195,11 @@ export default function contribute(client: PluginClientContext) {
       context: "agent",
       async onSubmit({ args, agent, rpc, workspaceLayout }) {
         const prompt = args.trim();
-        openSidechatPanel(workspaceLayout, agent.id);
         if (!prompt) {
-          emitSidechatIntent({ agentId: agent.id, mode: "task", focusInput: true });
+          openLocally(workspaceLayout, { agentId: agent.id, mode: "task", focusInput: true });
           return;
         }
-        emitSidechatIntent({ agentId: agent.id, mode: "task" });
+        openLocally(workspaceLayout, { agentId: agent.id, mode: "task" });
         await rpc(sidechatSendRpc, {
           agentId: agent.id,
           prompt,
@@ -191,8 +217,7 @@ export default function contribute(client: PluginClientContext) {
       keywords: ["btw", "side", "sidechat", "ask", "question"],
       context: "agent",
       onSelect({ agent, workspaceLayout }) {
-        openSidechatPanel(workspaceLayout, agent.id);
-        emitSidechatIntent({ agentId: agent.id, focusInput: true });
+        openLocally(workspaceLayout, { agentId: agent.id, focusInput: true });
       },
     }),
   );
@@ -219,7 +244,7 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  cleanups.push(startComposerPills(client));
+  cleanups.push(startComposerPills(client, openLocally));
 
   return () => {
     for (const cleanup of cleanups) {

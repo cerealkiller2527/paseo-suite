@@ -9,20 +9,22 @@ export interface PersistedSidechatState {
   activeThreadByAgent: Record<string, string | null>;
 }
 
-function resolveDataDir(): string {
+function resolveStatePaths() {
   const paseoHome = process.env.PASEO_HOME?.trim() || join(homedir(), ".paseo");
-  return join(paseoHome, "plugin-data", "native-sidechat");
+  const dataDir = join(paseoHome, "plugin-data", "native-sidechat");
+  return {
+    dataDir,
+    stateFile: join(dataDir, "threads.json"),
+    tempFile: join(dataDir, "threads.json.tmp"),
+  };
 }
-
-const DATA_DIR = resolveDataDir();
-const STATE_FILE = join(DATA_DIR, "threads.json");
-const TEMP_FILE = join(DATA_DIR, "threads.json.tmp");
 
 let writeChain: Promise<void> = Promise.resolve();
 
 export async function loadPersistedState(): Promise<PersistedSidechatState | null> {
+  const { stateFile } = resolveStatePaths();
   try {
-    const raw = await readFile(STATE_FILE, "utf8");
+    const raw = await readFile(stateFile, "utf8");
     const parsed = JSON.parse(raw) as Partial<PersistedSidechatState>;
     if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.threads)) {
       return null;
@@ -40,18 +42,23 @@ export async function loadPersistedState(): Promise<PersistedSidechatState | nul
   }
 }
 
+async function writeSnapshot(payload: string): Promise<void> {
+  const { dataDir, stateFile, tempFile } = resolveStatePaths();
+  try {
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(tempFile, payload, "utf8");
+    await rename(tempFile, stateFile);
+  } catch (error) {
+    console.error("[native-sidechat] failed to persist thread state", error);
+  }
+}
+
 export function savePersistedState(state: PersistedSidechatState): Promise<void> {
   const payload = JSON.stringify(state);
-  writeChain = writeChain
-    .catch(() => {})
-    .then(async () => {
-      try {
-        await mkdir(DATA_DIR, { recursive: true });
-        await writeFile(TEMP_FILE, payload, "utf8");
-        await rename(TEMP_FILE, STATE_FILE);
-      } catch (error) {
-        console.error("[native-sidechat] failed to persist thread state", error);
-      }
-    });
-  return writeChain;
+  const next = (async () => {
+    await writeChain.catch(() => undefined);
+    await writeSnapshot(payload);
+  })();
+  writeChain = next;
+  return next;
 }
