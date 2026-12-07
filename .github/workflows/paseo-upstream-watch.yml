@@ -1,0 +1,93 @@
+name: Paseo Upstream Watch
+
+on:
+  schedule:
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Compare local SDK pin against latest stable Paseo release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import fs from "node:fs";
+          import { execFileSync } from "node:child_process";
+
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const pinnedSdk = pkg.devDependencies["@getpaseo/plugin"];
+          const latestSdk = execFileSync("npm", ["view", "@getpaseo/plugin", "version"], {
+            encoding: "utf8",
+          }).trim();
+
+          const res = await fetch("https://api.github.com/repos/getpaseo/paseo/releases/latest", {
+            headers: { "User-Agent": "paseo-suite-upstream-watch" },
+          });
+          if (!res.ok) {
+            throw new Error(`GitHub releases check failed: ${res.status}`);
+          }
+          const release = await res.json();
+          const tag = release.tag_name;
+          const cleanReleaseBody = (release.body ?? "").slice(0, 3000);
+
+          if (pinnedSdk === latestSdk) {
+            console.log(`Up to date with @getpaseo/plugin@${pinnedSdk} (${tag}).`);
+            process.exit(0);
+          }
+
+          const title = `Paseo upstream update: ${tag} (SDK ${latestSdk})`;
+          const body = [
+            `Pinned \`@getpaseo/plugin\` in \`package.json\`: \`${pinnedSdk}\``,
+            `Latest npm \`@getpaseo/plugin\`: \`${latestSdk}\``,
+            `Latest stable release: [${tag}](${release.html_url})`,
+            "",
+            "## Next steps",
+            "- [ ] Check release notes for features that make any plugin or workaround redundant",
+            "- [ ] Check `@getpaseo/plugin` `.d.ts` for new official APIs to replace `dom-contract.ts` hooks",
+            "- [ ] Bump `@getpaseo/plugin` when host daemon updates, run `npm run check`, and update `docs/paseo-compatibility.md`",
+            "",
+            "## Release notes excerpt",
+            cleanReleaseBody,
+          ].join("\n");
+
+          const existingRaw = execFileSync(
+            "gh",
+            ["issue", "list", "--repo", process.env.REPO, "--state", "open", "--label", "paseo-compat", "--json", "number,title"],
+            { encoding: "utf8" },
+          );
+          const existing = JSON.parse(existingRaw).find((item) => item.title === title);
+          if (existing) {
+            execFileSync("gh", ["issue", "edit", String(existing.number), "--repo", process.env.REPO, "--body", body]);
+            console.log(`Updated existing issue #${existing.number}`);
+          } else {
+            // Create label if missing so issue creation never fails on fresh forks.
+            try {
+              execFileSync("gh", ["label", "create", "paseo-compat", "--repo", process.env.REPO, "--color", "0e8a16", "--description", "Upstream Paseo compatibility check"]);
+            } catch {}
+            execFileSync("gh", [
+              "issue",
+              "create",
+              "--repo",
+              process.env.REPO,
+              "--title",
+              title,
+              "--label",
+              "paseo-compat",
+              "--body",
+              body,
+            ]);
+            console.log(`Created upstream tracking issue for ${tag}`);
+          }
+          EOF
