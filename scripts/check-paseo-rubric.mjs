@@ -3,7 +3,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
-const BANNED_LIFECYCLE_SCRIPTS = new Set(["preinstall", "install", "postinstall", "prepare", "build"]);
+const BANNED_LIFECYCLE_SCRIPTS = new Set([
+  "preinstall",
+  "install",
+  "postinstall",
+  "prepare",
+  "build",
+]);
 
 function listFiles(dir) {
   if (!fs.existsSync(dir)) {
@@ -49,8 +55,104 @@ function readJson(filePath, errors, label) {
   try {
     return JSON.parse(fs.readFileSync(filePath, "utf8"));
   } catch (error) {
-    errors.push(`Invalid JSON in ${label}: ${error instanceof Error ? error.message : String(error)}`);
+    errors.push(
+      `Invalid JSON in ${label}: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return null;
+  }
+}
+
+function checkManifest(pluginDir, pluginName, errors) {
+  const manifest = readJson(
+    path.join(pluginDir, "paseo-plugin.json"),
+    errors,
+    `${pluginName}/paseo-plugin.json`,
+  );
+  if (!manifest) {
+    return;
+  }
+  if (typeof manifest.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.id)) {
+    errors.push(`${pluginName}/paseo-plugin.json: invalid id "${String(manifest.id)}"`);
+  }
+  const paseoReq = manifest.requirements?.paseo;
+  if (typeof paseoReq !== "string" || paseoReq.trim().length === 0) {
+    errors.push(`${pluginName}/paseo-plugin.json: missing requirements.paseo`);
+  }
+}
+
+function checkPackageJson(pluginDir, pluginName, errors) {
+  const pkg = readJson(path.join(pluginDir, "package.json"), errors, `${pluginName}/package.json`);
+  if (!pkg) {
+    return;
+  }
+  if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
+    errors.push(`${pluginName}/package.json: runtime dependencies are forbidden`);
+  }
+  if (!pkg.scripts || typeof pkg.scripts !== "object") {
+    return;
+  }
+  for (const scriptName of Object.keys(pkg.scripts)) {
+    if (BANNED_LIFECYCLE_SCRIPTS.has(scriptName)) {
+      errors.push(`${pluginName}/package.json: script "${scriptName}" is forbidden`);
+    }
+  }
+}
+
+function checkImportRule(repoRoot, files, isForbidden, messagePrefix, errors) {
+  for (const file of files) {
+    const specs = extractImportSpecifiers(fs.readFileSync(file, "utf8"));
+    const rel = path.relative(repoRoot, file);
+    for (const spec of specs) {
+      if (isForbidden(spec)) {
+        errors.push(`${rel}: ${messagePrefix} "${spec}"`);
+      }
+    }
+  }
+}
+
+function checkPlugin(repoRoot, pluginDir, errors) {
+  const pluginName = path.basename(pluginDir);
+  checkManifest(pluginDir, pluginName, errors);
+  checkPackageJson(pluginDir, pluginName, errors);
+
+  const clientFiles = [
+    ...listFiles(path.join(pluginDir, "client")),
+    ...["index.client.ts", "index.client.tsx"]
+      .map((f) => path.join(pluginDir, f))
+      .filter((f) => fs.existsSync(f)),
+  ];
+  const sharedFiles = listFiles(path.join(pluginDir, "shared"));
+  const serverFiles = [
+    ...listFiles(path.join(pluginDir, "server")),
+    ...["index.server.ts", "index.server.tsx"]
+      .map((f) => path.join(pluginDir, f))
+      .filter((f) => fs.existsSync(f)),
+  ];
+
+  checkImportRule(
+    repoRoot,
+    [...clientFiles, ...sharedFiles],
+    (spec) => spec.startsWith("node:") || spec === "@getpaseo/plugin/server",
+    "forbidden server/node import",
+    errors,
+  );
+  checkImportRule(
+    repoRoot,
+    [...serverFiles, ...sharedFiles],
+    (spec) =>
+      spec === "react" ||
+      spec.startsWith("react/") ||
+      spec === "react-native" ||
+      spec === "@getpaseo/plugin/client",
+    "forbidden client UI import",
+    errors,
+  );
+
+  for (const file of [...clientFiles, ...serverFiles, ...sharedFiles]) {
+    const rel = path.relative(repoRoot, file);
+    if (fs.readFileSync(file, "utf8").includes("Alert.alert(")) {
+      errors.push(`${rel}: Alert.alert() is a no-op on Web/Electron; use useToast() or inline UI`);
+    }
   }
 }
 
@@ -65,85 +167,10 @@ export function checkRepoRubric(repoRoot) {
     .readdirSync(pluginsRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => path.join(pluginsRoot, entry.name))
-    .sort();
+    .toSorted();
 
   for (const pluginDir of pluginDirs) {
-    const pluginName = path.basename(pluginDir);
-    const manifest = readJson(
-      path.join(pluginDir, "paseo-plugin.json"),
-      errors,
-      `${pluginName}/paseo-plugin.json`,
-    );
-    if (manifest) {
-      if (typeof manifest.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.id)) {
-        errors.push(`${pluginName}/paseo-plugin.json: invalid id "${String(manifest.id)}"`);
-      }
-      const paseoReq = manifest.requirements?.paseo;
-      if (typeof paseoReq !== "string" || paseoReq.trim().length === 0) {
-        errors.push(`${pluginName}/paseo-plugin.json: missing requirements.paseo`);
-      }
-    }
-
-    const pkg = readJson(path.join(pluginDir, "package.json"), errors, `${pluginName}/package.json`);
-    if (pkg) {
-      if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
-        errors.push(`${pluginName}/package.json: runtime dependencies are forbidden`);
-      }
-      if (pkg.scripts && typeof pkg.scripts === "object") {
-        for (const scriptName of Object.keys(pkg.scripts)) {
-          if (BANNED_LIFECYCLE_SCRIPTS.has(scriptName)) {
-            errors.push(`${pluginName}/package.json: script "${scriptName}" is forbidden`);
-          }
-        }
-      }
-    }
-
-    const clientFiles = [
-      ...listFiles(path.join(pluginDir, "client")),
-      ...["index.client.ts", "index.client.tsx"]
-        .map((f) => path.join(pluginDir, f))
-        .filter((f) => fs.existsSync(f)),
-    ];
-    const sharedFiles = listFiles(path.join(pluginDir, "shared"));
-    const serverFiles = [
-      ...listFiles(path.join(pluginDir, "server")),
-      ...["index.server.ts", "index.server.tsx"]
-        .map((f) => path.join(pluginDir, f))
-        .filter((f) => fs.existsSync(f)),
-    ];
-
-    for (const file of [...clientFiles, ...sharedFiles]) {
-      const specs = extractImportSpecifiers(fs.readFileSync(file, "utf8"));
-      const rel = path.relative(repoRoot, file);
-      for (const spec of specs) {
-        if (spec.startsWith("node:") || spec === "@getpaseo/plugin/server") {
-          errors.push(`${rel}: forbidden server/node import "${spec}"`);
-        }
-      }
-    }
-
-    for (const file of [...serverFiles, ...sharedFiles]) {
-      const specs = extractImportSpecifiers(fs.readFileSync(file, "utf8"));
-      const rel = path.relative(repoRoot, file);
-      for (const spec of specs) {
-        if (
-          spec === "react" ||
-          spec.startsWith("react/") ||
-          spec === "react-native" ||
-          spec === "@getpaseo/plugin/client"
-        ) {
-          errors.push(`${rel}: forbidden client UI import "${spec}"`);
-        }
-      }
-    }
-
-    // Check production plugin files for Alert.alert() no-op calls.
-    for (const file of [...clientFiles, ...serverFiles, ...sharedFiles]) {
-      const rel = path.relative(repoRoot, file);
-      if (fs.readFileSync(file, "utf8").includes("Alert.alert(")) {
-        errors.push(`${rel}: Alert.alert() is a no-op on Web/Electron; use useToast() or inline UI`);
-      }
-    }
+    checkPlugin(repoRoot, pluginDir, errors);
   }
 
   return { ok: errors.length === 0, checkedPlugins: pluginDirs.length, errors };

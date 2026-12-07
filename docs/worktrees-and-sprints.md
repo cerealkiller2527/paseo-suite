@@ -5,6 +5,7 @@
 `/Users/madhavlodha/dev/paseo-suite` always stays checked out on `main`. Live Paseo installs point to `/Users/madhavlodha/dev/paseo-suite/plugins/<slug>` so daily work keeps running cleanly while features are built.
 
 Every story gets its own isolated Paseo git worktree:
+
 1. Create a worktree workspace from Paseo (`isolation: "worktree"`, `mode: "branch-off"`, `baseBranch: "main"`, branch `feat/<issue-number>-<slug>`).
 2. Paseo copies `references/` via `.worktreeinclude` and runs `npm ci` via `paseo.json`.
 3. Assign a Codex or Claude coding agent to that worktree, targeting one story issue (`Closes #<N>`).
@@ -29,6 +30,6 @@ Every story gets its own isolated Paseo git worktree:
 - **Project board:** `Paseo Suite Sprints` (fields: `Sprint`, `Points`, `Epic`).
 - **Sprints:** `Sprint 0` through `Sprint 6`, each mapped to a GitHub Milestone.
 - **Ceremonies:**
-  - *Sprint Planning:* Agree on Sprint Goal and move selected Backlog stories into `Sprint N`.
-  - *Sprint Review:* Demo each PR via `qa-mount.sh` and get Madhav's sign-off before merging/closing.
-  - *Sprint Retro:* Edit `docs/MASTER-PLAN.md` in place with lessons learned and updated priorities before starting `Sprint N+1`.
+  - _Sprint Planning:_ Agree on Sprint Goal and move selected Backlog stories into `Sprint N`.
+  - _Sprint Review:_ Demo each PR via `qa-mount.sh` and get Madhav's sign-off before merging/closing.
+  - _Sprint Retro:_ Edit `docs/MASTER-PLAN.md` in place with lessons learned and updated priorities before starting `Sprint N+1`.

@@ -45,7 +45,7 @@ npm run sync:kit       # Sync templates/paseo-kit/theme.ts into plugins/*/client
    Prefer official SDK APIs. Any unavoidable DOM selector belongs in `client/dom-contract.ts` behind `Platform.OS === "web"` and listed in `docs/paseo-compatibility.md`.
 
 6. **Keep commits short and code human.**
-   Use 1-2 line conventional commits (`feat:`, `fix:`, `bug:`, `docs:`, `chore:`, `ci:`), short *why*-only comments, and no `Co-Authored-By` trailers. See `docs/codebase-standard.md`.
+   Use 1-2 line conventional commits (`feat:`, `fix:`, `bug:`, `docs:`, `chore:`, `ci:`), short _why_-only comments, and no `Co-Authored-By` trailers. See `docs/codebase-standard.md`.
 
 7. **Edit the Master Plan in place.**
    When scope, plugin boundaries, or sprint priorities change, update `docs/MASTER-PLAN.md` in place. Never tack append-only changelogs onto the bottom.
@@ -55,13 +55,13 @@ npm run sync:kit       # Sync templates/paseo-kit/theme.ts into plugins/*/client
 
 ## Task-to-doc routing
 
-| If you are working on | Read first |
-| --- | --- |
-| Roadmap, plugin boundaries, or sprint scope | `docs/MASTER-PLAN.md` |
-| Plugin folder structure, TS style, or PR reviews | `docs/codebase-standard.md` |
-| UI surfaces, spacing, typography, or colors | `docs/design-system.md` |
-| Unit tests, UI failure states, or PR QA evidence | `docs/testing-and-qa.md` |
-| Reference patterns from Codex, OpenCode, Claude, Zed, Paseo | `docs/references.md` |
-| Installed third-party plugin overlap or retirement order | `docs/plugin-audit.md` |
+| If you are working on                                       | Read first                      |
+| ----------------------------------------------------------- | ------------------------------- |
+| Roadmap, plugin boundaries, or sprint scope                 | `docs/MASTER-PLAN.md`           |
+| Plugin folder structure, TS style, or PR reviews            | `docs/codebase-standard.md`     |
+| UI surfaces, spacing, typography, or colors                 | `docs/design-system.md`         |
+| Unit tests, UI failure states, or PR QA evidence            | `docs/testing-and-qa.md`        |
+| Reference patterns from Codex, OpenCode, Claude, Zed, Paseo | `docs/references.md`            |
+| Installed third-party plugin overlap or retirement order    | `docs/plugin-audit.md`          |
 | Worktree workflow, branches, and live `qa-mount.sh` testing | `docs/worktrees-and-sprints.md` |
-| Paseo SDK version and DOM selector contracts | `docs/paseo-compatibility.md` |
+| Paseo SDK version and DOM selector contracts                | `docs/paseo-compatibility.md`   |

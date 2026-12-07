@@ -33,7 +33,7 @@ Files use `kebab-case.ts` / `kebab-case.tsx`. Do not add `index.ts` barrel re-ex
 
 ## Comments and voice
 
-- Write comments only when *why* something works a certain way is not obvious from the code (for example, an OS quirk or Paseo API behavior).
+- Write comments only when _why_ something works a certain way is not obvious from the code (for example, an OS quirk or Paseo API behavior).
 - Keep comments short, plain, and natural.
 - Ban decorative section banners (`// ==== Helpers ====`), tutorial comments (`// Convert bytes to MB`), and vague `TODO` stubs.
 - Delete commented-out code; Git tracks history.

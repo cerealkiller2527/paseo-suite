@@ -1,10 +1,12 @@
 {
   "name": "paseo-suite",
   "private": true,
+  "workspaces": [
+    "plugins/*"
+  ],
   "type": "module",
-  "workspaces": ["plugins/*"],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "tsc --noEmit && node -e \"const fs=require('node:fs');const {execSync}=require('node:child_process');if(fs.existsSync('plugins')&&fs.readdirSync('plugins').some((d)=>fs.existsSync('plugins/'+d+'/package.json')))execSync('npm run typecheck --workspaces --if-present',{stdio:'inherit'})\"",
     "test": "vitest run",
     "lint": "oxlint",
     "format": "oxfmt .",

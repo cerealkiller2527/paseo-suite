@@ -41,7 +41,8 @@ export function isLight(colors: Colors): boolean {
   if (!rgb) {
     return false;
   }
-  const luminance = 0.2126 * linearize(rgb[0]) + 0.7152 * linearize(rgb[1]) + 0.0722 * linearize(rgb[2]);
+  const luminance =
+    0.2126 * linearize(rgb[0]) + 0.7152 * linearize(rgb[1]) + 0.0722 * linearize(rgb[2]);
   return luminance > 0.4;
 }
 
