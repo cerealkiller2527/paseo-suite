@@ -1,6 +1,6 @@
 # Plugin Audit
 
-Current inventory of all 15 plugins installed in Paseo `0.19.1` as of Sprint 0, plus overlap and retirement plan.
+Current inventory of all 15 plugins installed in Paseo `0.19.1` as of Sprint 0, plus overlap and retirement plan. Long-term, even kept MIT utilities will be integrated directly into `paseo-suite` (`plugins/*`) with attribution so everything shares one UI and CI pipeline.
 
 | Plugin                     | Type / Source                                 | Keep / Change                     | Sprint Plan                                                                                                                                                       |
 | -------------------------- | --------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
