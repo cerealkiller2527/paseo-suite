@@ -14,7 +14,7 @@ What matters most:
 
 ## Daily-driver UX targets
 
-Every custom plugin serves one concrete gap between raw Paseo + third-party plugins and Claude/Codex Desktop:
+Every custom plugin closes one concrete gap between raw Paseo + third-party plugins and Claude/Codex Desktop:
 
 1. **Forking and prompt rewind:** Keep Paseo's native Rewind/Fork menu on prompts (broken by `better-paseo` `enhancedUserBubble: true`), plus clean focused turn and cross-provider reference forks.
 2. **Copy/paste and reference chips:** 1-click Copy Chat, Copy Reply, Copy Code, Copy Table (Markdown or PNG), 1-click Copy Image (PNG bytes), `Cmd+V` local file paste, and selecting text/code/docs/image callouts as `composer.addAttachment` reference chips rather than dumping text into the input box.
@@ -27,7 +27,7 @@ Every custom plugin serves one concrete gap between raw Paseo + third-party plug
 
 ### Sprint 0: Foundation, Standards, GitHub Sprints, and Clean Baseline
 - Create `/Users/madhavlodha/dev/paseo-suite` and `cerealkiller2527/paseo-suite`.
-- Set up `CLAUDE.md`, `AGENTS.md`, `docs/`, `templates/paseo-kit/`, `scripts/check-paseo-rubric.mjs`, `scripts/sync-kit.mjs`, `scripts/qa-mount.sh`, CI, and automated daily `@getpaseo/plugin` update watcher workflow.
+- Set up `CLAUDE.md`, `AGENTS.md`, `docs/`, `templates/paseo-kit/`, `scripts/check-paseo-rubric.mjs`, `scripts/sync-kit.mjs`, `scripts/qa-mount.sh`, CI, and Stage 1 of the Paseo release watcher (`paseo-upstream-watch.yml` checking stable `getpaseo/paseo` releases).
 - Import baseline `compact-host-monitor` and `native-sidechat` without breaking runtime behavior.
 - Seed GitHub Milestones, Issues, and GitHub Projects v2 Sprint board (`Sprint`, `Points`, `Epic`).
 - Register `Paseo Suite` as a real git project in Paseo, strip cosmetic overrides in `better-paseo` (`accent: "host"`, `enhancedUserBubble: false`), reload `genui` (`autoInstructions: false`), and remove `paseo-canvas` and `paseo-sidechat`.
@@ -55,8 +55,9 @@ Every custom plugin serves one concrete gap between raw Paseo + third-party plug
 - **`native-secret-broker`:** Daemon-side blind-injection tools (`blind_fill_browser`, `blind_fill_app_window`) taking `si-secret-*` paths or macOS Keychain names + target browser/app (e.g., Bambu Studio). Daemon reads in memory, fills via CDP or transient `ConcealedType` paste + clipboard restore, and returns only `{ ok: true }` so secrets never touch LLM history.
 - **`native-config-sync`:** Sync plugin pins, sanitized settings, Paseo profiles, `~/.agents/skills/`, and optional encrypted host-list backup across two transports: private Git profile repo (`paseo-profile`) and live MacBook<->Mac Mini daemon diff/apply (`Preview -> Backup -> Apply -> Verify`).
 
-### Sprint 6: `native-provider-hub`, `ssh-audit`, `native-github-sprints`, and Upstream PRs
+### Sprint 6: `native-provider-hub`, `ssh-audit`, Auto-Maintainer, and Upstream PRs
 - **`native-provider-hub`:** Audit `kevguy/claude-codex-accounts`, `zhjiang22/ferry`, and `zerosub`. Ship unified Usage cards, credential-only Claude/Codex account swap, usage-API preemptive within-provider failover, lossless manual handoff, and guarded turn-boundary auto Claude<->Codex exhaustion fork (retires `switch-provider` and `zerosub`).
 - **`ssh-audit`:** Zero-MCP `PATH` shim (`ssh`, `scp`, `sftp`, `rsync`) + `command.run.before` logging into `$PASEO_HOME/plugin-data/ssh-audit/events.jsonl` keyed by `PASEO_AGENT_ID`, plus host activity view for WPI Turing and Mac Mini.
 - **`native-github-sprints` (optional if needed after `pr-radar`/`issues-workspaces` audit):** Native Paseo sidebar Sprint Iteration board over `gh api graphql` `projectV2`.
+- **Stage 2 Opt-In Paseo Release Auto-Maintainer:** An opt-in toggle and Paseo worktree schedule that triggers on stable `getpaseo/paseo` releases, launches a Codex/Claude maintainer agent on branch `chore/paseo-upgrade-X.Y.Z` to bump `@getpaseo/plugin`, migrate workarounds to new official APIs (such as `0.20.0` shortcuts `#12122`), delete newly redundant plugins/code, edit `docs/MASTER-PLAN.md` and `docs/paseo-compatibility.md` in place, run `npm run check`, and open a PR for human approval. Can generalize later to watch upstream dependencies for any project in Paseo.
 - **Upstream `getpaseo/paseo` PRs/Discussions:** Package reusable core hooks/APIs (persistent question cards, official selection/attachment APIs) to contribute upstream.

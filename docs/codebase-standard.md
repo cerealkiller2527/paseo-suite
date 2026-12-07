@@ -29,7 +29,7 @@ Files use `kebab-case.ts` / `kebab-case.tsx`. Do not add `index.ts` barrel re-ex
 - Prefer top-level `function` declarations for named helpers and components over chained arrow assignments.
 - Keep nesting shallow (`max-depth` 4) with early returns instead of nested `if/else` ladders.
 - Do not duplicate logic across two files in one plugin. Extract one small shared helper instead.
-- If a file in `client/` has to touch web DOM APIs (`document`, `window`, selection ranges, paste events), isolate that code in `client/dom-contract.ts` and guard entry behind `Platform.OS === "web"`.
+- If a plugin touches web DOM APIs, isolate those selectors in `client/dom-contract.ts` per `docs/paseo-compatibility.md`.
 
 ## Comments and voice
 
@@ -40,8 +40,8 @@ Files use `kebab-case.ts` / `kebab-case.tsx`. Do not add `index.ts` barrel re-ex
 
 ## Commits and branches
 
-- Branch from `main` per story: `feat/<story-slug>`, `fix/<bug-slug>`, `docs/<topic>`, `chore/<topic>`.
-- Write short 1-2 line conventional commit messages (subject 72 chars or less):
+- Branch from `main` per story: `feat/<issue-number>-<slug>`, `fix/<issue-number>-<slug>`, `docs/<topic>`, `chore/<topic>`.
+- Write short 1-2 line conventional commit messages (`feat:`, `fix:`, `bug:`, `docs:`, `chore:`, `ci:`, subject 72 chars or less):
   - `feat(sidechat): add FIFO message queue on active runs`
   - `fix(host-monitor): clamp idle CPU delta to zero`
   - `docs: update master plan after sprint 1`

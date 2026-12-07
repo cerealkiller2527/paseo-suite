@@ -36,19 +36,22 @@ npm run sync:kit       # Sync templates/paseo-kit/theme.ts into plugins/*/client
    - `shared/` holds only plain types, pure helpers, and Zod schemas/RPC contracts.
 
 3. **Native Paseo UI first.**
-   Use `@getpaseo/plugin/client` primitives (`Modal`, `SettingsSection`, `SettingsCard`, `SettingsRow`, `SettingsSwitch`, `SettingsSelect`, `SettingsInput`, `SettingsAction`, `SidebarRow`, `WorkspaceRowBadge`, `DocumentFrame`, `Markdown`, `StreamedText`, `Toggle`, `Select`, `Action`, `Combobox`, `useToast`, `copyText`) and Paseo theme tokens. Never call `Alert.alert()`, which is a no-op on Web and Electron.
+   Build UI with `@getpaseo/plugin/client` primitives and Paseo theme tokens (see `docs/design-system.md`). Never call `Alert.alert()`, which is a no-op on Web and Electron.
 
 4. **Attach references instead of pasting walls of text.**
    Quotes, code ranges, document excerpts, and annotated image callouts belong in `composer.addAttachment` reference chips, never dumped as raw markdown into the prompt textarea.
 
 5. **Isolate unavoidable DOM code.**
-   Prefer official SDK hooks and APIs. If Paseo does not expose a client API yet (such as chat text selection or synthetic image paste), isolate selectors in `client/dom-contract.ts`, guard with `Platform.OS === "web"`, and record every selector in `docs/paseo-compatibility.md`.
+   Prefer official SDK APIs. Any unavoidable DOM selector belongs in `client/dom-contract.ts` behind `Platform.OS === "web"` and listed in `docs/paseo-compatibility.md`.
 
 6. **Keep commits short and code human.**
-   Use 1-2 line conventional commits (`feat:`, `fix:`, `bug:`, `docs:`, `chore:`). No `Co-Authored-By` trailers or long commit essays. Keep comments short and focused on *why* something non-obvious exists. Always run an anti-bloat review before opening or merging a PR.
+   Use 1-2 line conventional commits (`feat:`, `fix:`, `bug:`, `docs:`, `chore:`, `ci:`), short *why*-only comments, and no `Co-Authored-By` trailers. See `docs/codebase-standard.md`.
 
 7. **Edit the Master Plan in place.**
    When scope, plugin boundaries, or sprint priorities change, update `docs/MASTER-PLAN.md` in place. Never tack append-only changelogs onto the bottom.
+
+8. **Do not reinvent Paseo core features.**
+   Before starting any sprint or story, check `gh api repos/getpaseo/paseo/releases/latest` and `@getpaseo/plugin` types so we skip or remove anything Paseo already added natively.
 
 ## Task-to-doc routing
 
