@@ -1,0 +1,29 @@
+name: User Story
+description: Scoped sprint story for a Paseo plugin feature or refactor
+labels: ["story"]
+body:
+  - type: input
+    id: sprint
+    attributes:
+      label: Sprint & Points
+      placeholder: "Sprint 1 - 3 pts"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What user problem this solves and which native app or docs section it matches
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      value: |
+        - [ ] Matches `docs/design-system.md` and `docs/codebase-standard.md`
+        - [ ] Real Vitest tests covering happy path and failure states
+        - [ ] `npm run check` passes
+        - [ ] Live Paseo QA approved by Madhav via `qa-mount.sh`
+    validations:
+      required: true

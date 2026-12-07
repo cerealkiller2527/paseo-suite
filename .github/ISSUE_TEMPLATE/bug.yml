@@ -1,0 +1,21 @@
+name: Bug Report
+description: Report a bug in a paseo-suite plugin or Paseo compatibility break
+labels: ["bug"]
+body:
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin & Paseo Version
+      placeholder: "compact-host-monitor on Paseo 0.19.1"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: What happened vs expected
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs or screenshots
