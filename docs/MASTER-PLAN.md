@@ -12,6 +12,7 @@ What matters most:
 - Full control over workflows instead of decorative theme/font skins.
 - Claude Code Desktop + Codex Desktop + OpenCode UX parity built natively on Paseo `0.19.x`+ APIs.
 - Zero runtime dependencies and zero build scripts per plugin (Paseo 4/4 plugin review rubric).
+- Unified ownership: every plugin capability we want to keep (including good MIT utilities like file transfer, interactive UI blocks, MCP toggles, search, and diff/turn review) will eventually live inside `paseo-suite` with proper MIT attribution so our entire daily setup stays consistent and tested in one repo.
 
 ## Daily-driver UX targets
 
