@@ -28,7 +28,7 @@ Always reach for `@getpaseo/plugin/client` components before building custom Vie
 Every plugin loads on desktop, web, iOS, and Android.
 
 - Check `layout.compact` from `PluginHostProps` and `Platform.OS` from `react-native`.
-- Guard any web DOM features behind `Platform.OS === "web" && typeof document !== "undefined"` so mobile clients degrade cleanly instead of crashing on load.
+- Guard web-only DOM features behind `Platform.OS === "web"` (see `docs/paseo-compatibility.md`) so mobile degrades cleanly instead of crashing.
 - Touch targets should stay at least 44pt high on compact/mobile layouts, while desktop rows stay tight and aligned to glyph edges.
 - Put secondary metadata into expandable rows or modals instead of cramming four metrics onto a phone row.
 

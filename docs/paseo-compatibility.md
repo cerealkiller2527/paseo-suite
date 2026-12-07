@@ -1,8 +1,18 @@
 # Paseo Compatibility
 
-- **Target Paseo daemon:** `0.19.1` (requirements floor `>=0.19.0`)
-- **Pinned SDK package:** `@getpaseo/plugin@0.19.1`
-- **Upstream check:** `.github/workflows/paseo-upstream-watch.yml` checks daily whether `@getpaseo/plugin` published a newer version on npm and opens a `paseo-compat` tracking issue.
+- **Local Paseo daemon:** `0.19.1` (requirements floor `>=0.19.0`)
+- **Pinned SDK package:** `@getpaseo/plugin@0.19.1` (matches local daemon until host upgrades to `0.20.1+`)
+- **Latest upstream stable Paseo:** `0.20.1` (`2026-12-07`)
+- **Stage 1 upstream watcher:** `.github/workflows/paseo-upstream-watch.yml` checks stable `getpaseo/paseo/releases/latest` (ignoring prereleases) and npm `@getpaseo/plugin` daily, opening/updating a `paseo-compat` issue so redundant code is caught before work starts.
+- **Stage 2 opt-in Auto-Maintainer (Sprint 6):** Opt-in Paseo worktree schedule (`chore/paseo-upgrade-X.Y.Z`) that uses a coding agent to bump `@getpaseo/plugin`, migrate DOM workarounds to new official APIs, delete redundant plugins/code, update docs in place, verify `npm run check`, and open a PR for Madhav's review (never auto-merges).
+
+## Native Paseo `0.20.0` / `0.20.1` features to adopt upon host upgrade
+
+When updating the local daemon from `0.19.1` to `0.20.1`+:
+- **Fast workspace switcher (`#12116`, `Ctrl+Tab` / `Alt+\``):** Retire `paseo-switcher` (`tomgrin10/switcher`) once on `0.20+`.
+- **Plugin keyboard shortcuts API (`#12122`):** Use Paseo's native shortcut registration with collision warnings and Command Center badges instead of raw DOM `keydown` listeners (`native-sidechat`, `native-chat-ux`, `native-image-studio`).
+- **Command Center sub-lists (`#12115`):** Lean on built-in models, profiles, files, and themes pickers instead of duplicating them.
+- **Native LaTeX math rendering (`#11966`):** Do not add custom math renderers.
 
 ## Official Paseo `0.19.x` APIs relied on
 

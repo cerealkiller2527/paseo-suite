@@ -7,7 +7,7 @@
 Every story gets its own isolated Paseo git worktree:
 1. Create a worktree workspace from Paseo (`isolation: "worktree"`, `mode: "branch-off"`, `baseBranch: "main"`, branch `feat/<issue-number>-<slug>`).
 2. Paseo copies `references/` via `.worktreeinclude` and runs `npm ci` via `paseo.json`.
-3. Assign the build squad (Codex or Claude) to that worktree, targeting one story issue (`Closes #<N>`).
+3. Assign a Codex or Claude coding agent to that worktree, targeting one story issue (`Closes #<N>`).
 
 ## Cross-provider review and live QA gate
 
@@ -25,9 +25,10 @@ Every story gets its own isolated Paseo git worktree:
 
 ## Scrum workflow (GitHub Projects v2)
 
+- **Pre-story upstream check:** Before opening a sprint or worktree, run `gh api repos/getpaseo/paseo/releases/latest` and inspect `@getpaseo/plugin` `.d.ts` files so we prune anything Paseo now handles natively.
 - **Project board:** `Paseo Suite Sprints` (fields: `Sprint`, `Points`, `Epic`).
 - **Sprints:** `Sprint 0` through `Sprint 6`, each mapped to a GitHub Milestone.
 - **Ceremonies:**
   - *Sprint Planning:* Agree on Sprint Goal and move selected Backlog stories into `Sprint N`.
-  - *Sprint Review:* Demo each PR via `qa-mount.sh` and get PO sign-off before merging/closing.
+  - *Sprint Review:* Demo each PR via `qa-mount.sh` and get Madhav's sign-off before merging/closing.
   - *Sprint Retro:* Edit `docs/MASTER-PLAN.md` in place with lessons learned and updated priorities before starting `Sprint N+1`.
