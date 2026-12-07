@@ -1,0 +1,64 @@
+# CLAUDE.md
+
+Monorepo for first-party-style Paseo plugins targeting Paseo `0.19.x`+ on desktop, web, iOS, and Android.
+Read `AGENTS.md` or this file first, then only the doc in `docs/` that matches your task.
+
+## Repository map
+
+- `plugins/<slug>/` - Standalone Paseo plugins, plain TypeScript, zero build step.
+- `templates/paseo-kit/` - Canonical shared client helpers synced into plugins via `scripts/sync-kit.mjs`.
+- `scripts/` - Repo checks (`check-paseo-rubric.mjs`, `sync-kit.mjs`) and local QA helpers (`qa-mount.sh`, `qa-restore.sh`).
+- `tests/` - Repo-level Vitest tests for tooling and rubric checks.
+- `docs/` - Living master plan, architecture, standards, references, and Paseo compatibility notes.
+- `references/` - Gitignored local scratch dir for studying third-party or MIT reference code.
+
+## Commands
+
+Run everything from the repo root `/Users/madhavlodha/dev/paseo-suite`:
+
+```bash
+npm run check          # Full gate: kit sync + rubric + lint + format + typecheck + vitest
+npm test               # Vitest suite across root tests/ and all plugins/*/tests/
+npm run typecheck      # tsc --noEmit across all workspaces
+npm run lint           # oxlint across the repo
+npm run format:check   # oxfmt check
+npm run sync:kit       # Sync templates/paseo-kit/theme.ts into plugins/*/client/theme.ts
+```
+
+## Non-negotiable rules
+
+1. **Plain TypeScript plugins, zero runtime dependencies.**
+   Every `plugins/*/package.json` may only use `devDependencies` (no `dependencies`, no `postinstall` or build scripts). That matches Paseo's official 4/4 plugin rubric and lets daemons load updates cleanly.
+
+2. **Strict SDK import boundaries.**
+   - `client/` and `shared/` must never import `node:*` modules or `@getpaseo/plugin/server`.
+   - `server/` and `shared/` must never import `react`, `react-native`, or `@getpaseo/plugin/client`.
+   - `shared/` holds only plain types, pure helpers, and Zod schemas/RPC contracts.
+
+3. **Native Paseo UI first.**
+   Use `@getpaseo/plugin/client` primitives (`Modal`, `SettingsSection`, `SettingsCard`, `SettingsRow`, `SettingsSwitch`, `SettingsSelect`, `SettingsInput`, `SettingsAction`, `SidebarRow`, `WorkspaceRowBadge`, `DocumentFrame`, `Markdown`, `StreamedText`, `Toggle`, `Select`, `Action`, `Combobox`, `useToast`, `copyText`) and Paseo theme tokens. Never call `Alert.alert()`, which is a no-op on Web and Electron.
+
+4. **Attach references instead of pasting walls of text.**
+   Quotes, code ranges, document excerpts, and annotated image callouts belong in `composer.addAttachment` reference chips, never dumped as raw markdown into the prompt textarea.
+
+5. **Isolate unavoidable DOM code.**
+   Prefer official SDK hooks and APIs. If Paseo does not expose a client API yet (such as chat text selection or synthetic image paste), isolate selectors in `client/dom-contract.ts`, guard with `Platform.OS === "web"`, and record every selector in `docs/paseo-compatibility.md`.
+
+6. **Keep commits short and code human.**
+   Use 1-2 line conventional commits (`feat:`, `fix:`, `bug:`, `docs:`, `chore:`). No `Co-Authored-By` trailers or long commit essays. Keep comments short and focused on *why* something non-obvious exists. Always run an anti-bloat review before opening or merging a PR.
+
+7. **Edit the Master Plan in place.**
+   When scope, plugin boundaries, or sprint priorities change, update `docs/MASTER-PLAN.md` in place. Never tack append-only changelogs onto the bottom.
+
+## Task-to-doc routing
+
+| If you are working on | Read first |
+| --- | --- |
+| Roadmap, plugin boundaries, or sprint scope | `docs/MASTER-PLAN.md` |
+| Plugin folder structure, TS style, or PR reviews | `docs/codebase-standard.md` |
+| UI surfaces, spacing, typography, or colors | `docs/design-system.md` |
+| Unit tests, UI failure states, or PR QA evidence | `docs/testing-and-qa.md` |
+| Reference patterns from Codex, OpenCode, Claude, Zed, Paseo | `docs/references.md` |
+| Installed third-party plugin overlap or retirement order | `docs/plugin-audit.md` |
+| Worktree workflow, branches, and live `qa-mount.sh` testing | `docs/worktrees-and-sprints.md` |
+| Paseo SDK version and DOM selector contracts | `docs/paseo-compatibility.md` |
