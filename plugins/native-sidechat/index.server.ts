@@ -19,27 +19,30 @@ import {
   submitSidechatPrompt,
 } from "./server/runner";
 import {
-  addStreamSubscriber,
   clearAllPendingTimers,
   ensureLoaded,
   flushSave,
   getAgentStateSnapshot,
   setActiveThreadId,
 } from "./server/store";
+import { addStreamSubscriber } from "./server/stream";
+
+function syncSettings(state: { status: string; values?: typeof DEFAULT_SIDECHAT_SETTINGS }): void {
+  applyRunnerSettings(
+    state.status === "ready" && state.values ? state.values : DEFAULT_SIDECHAT_SETTINGS,
+  );
+}
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(sidechatSettings);
 
-  const syncSettings = (state: { status: string; values?: typeof DEFAULT_SIDECHAT_SETTINGS }) => {
-    applyRunnerSettings(
-      state.status === "ready" && state.values ? state.values : DEFAULT_SIDECHAT_SETTINGS,
-    );
-  };
-
-  void settings
-    .read()
-    .then(syncSettings)
-    .catch(() => {});
+  void (async () => {
+    try {
+      syncSettings(await settings.read());
+    } catch {
+      // Fall back to default settings if initial read fails.
+    }
+  })();
   const unsubSettings = settings.subscribe(syncSettings);
 
   server.handle(sidechatStream, async ({ agentId }, { push, signal }) => {

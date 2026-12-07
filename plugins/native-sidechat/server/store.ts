@@ -1,46 +1,29 @@
 import type {
-  SidechatStreamEvent,
+  SidechatReference,
   SidechatThread,
   SidechatThreadMeta,
   SidechatTurn,
 } from "../shared/contracts";
 import type { SidechatMode } from "../shared/settings";
 import { loadPersistedState, savePersistedState } from "./persist";
-
-type StreamPush = (event: SidechatStreamEvent) => Promise<void>;
-
-interface StreamSubscriber {
-  id: number;
-  push: StreamPush;
-}
-
-interface PendingDelta {
-  agentId: string;
-  threadId: string;
-  turnId: string;
-  answer: string;
-  activeActivity: string | null;
-  timer: ReturnType<typeof setTimeout> | null;
-  lastSentAt: number;
-}
+import { broadcastEvent, clearAllStreamTimers, clearPendingDelta } from "./stream";
 
 const MAX_THREADS_PER_AGENT = 40;
 const MAX_TURNS_PER_THREAD = 100;
 const SAVE_DEBOUNCE_MS = 250;
-const DELTA_THROTTLE_MS = 45;
 
 const threadsById = new Map<string, SidechatThread>();
 const activeThreadByAgent = new Map<string, string | null>();
-const subscribersByAgent = new Map<string, Map<number, StreamSubscriber>>();
-const pendingDeltas = new Map<string, PendingDelta>();
 
 let seq = 0;
-let subscriberSeq = 0;
 let loadedPromise: Promise<void> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function cloneTurn(turn: SidechatTurn): SidechatTurn {
-  return { ...turn };
+  return {
+    ...turn,
+    ...(turn.reference ? { reference: { ...turn.reference } } : {}),
+  };
 }
 
 function cloneThread(thread: SidechatThread): SidechatThread {
@@ -122,36 +105,9 @@ export function flushSave(): Promise<void> {
   return savePersistedState(buildPersistedSnapshot());
 }
 
-export function nextId(prefix: string): string {
+function nextId(prefix: string): string {
   seq += 1;
   return `${prefix}_${Date.now().toString(36)}_${seq.toString(36)}`;
-}
-
-export function addStreamSubscriber(agentId: string, push: StreamPush): () => void {
-  subscriberSeq += 1;
-  const id = subscriberSeq;
-  let bucket = subscribersByAgent.get(agentId);
-  if (!bucket) {
-    bucket = new Map();
-    subscribersByAgent.set(agentId, bucket);
-  }
-  bucket.set(id, { id, push });
-  return () => {
-    const current = subscribersByAgent.get(agentId);
-    if (!current) return;
-    current.delete(id);
-    if (current.size === 0) {
-      subscribersByAgent.delete(agentId);
-    }
-  };
-}
-
-export function broadcastEvent(agentId: string, event: SidechatStreamEvent): void {
-  const bucket = subscribersByAgent.get(agentId);
-  if (!bucket || bucket.size === 0) return;
-  for (const sub of bucket.values()) {
-    void sub.push(event).catch(() => {});
-  }
 }
 
 export function getAgentStateSnapshot(agentId: string): {
@@ -160,7 +116,7 @@ export function getAgentStateSnapshot(agentId: string): {
 } {
   const threads = [...threadsById.values()]
     .filter((thread) => thread.mainAgentId === agentId && !thread.archived)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .toSorted((a, b) => b.updatedAt - a.updatedAt)
     .map(cloneThread);
 
   let activeThreadId = activeThreadByAgent.get(agentId);
@@ -182,7 +138,7 @@ export function getActiveThreadId(agentId: string): string | null {
   if (val === undefined) {
     const latest = [...threadsById.values()]
       .filter((t) => t.mainAgentId === agentId && !t.archived)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      .toSorted((a, b) => b.updatedAt - a.updatedAt)[0];
     return latest?.id ?? null;
   }
   if (val === null) return null;
@@ -245,7 +201,7 @@ export function createThreadRecord(input: {
 function trimThreadsForAgent(agentId: string): void {
   const owned = [...threadsById.values()]
     .filter((t) => t.mainAgentId === agentId)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+    .toSorted((a, b) => b.updatedAt - a.updatedAt);
 
   if (owned.length <= MAX_THREADS_PER_AGENT) return;
 
@@ -268,6 +224,7 @@ export function appendTurnRecord(
   input: {
     mode: SidechatMode;
     prompt: string;
+    reference?: SidechatReference;
     provider: string;
     model: string;
   },
@@ -278,6 +235,7 @@ export function appendTurnRecord(
     mainAgentId: thread.mainAgentId,
     mode: input.mode,
     prompt: input.prompt,
+    ...(input.reference ? { reference: { ...input.reference } } : {}),
     status: "queued",
     answer: "",
     activeActivity: null,
@@ -327,95 +285,29 @@ export function emitThreadUpsert(thread: SidechatThread): void {
   });
 }
 
-export function scheduleTurnDelta(thread: SidechatThread, turn: SidechatTurn): void {
-  const existing = pendingDeltas.get(turn.id);
-  const now = Date.now();
-
-  if (!existing) {
-    const delta: PendingDelta = {
-      agentId: thread.mainAgentId,
-      threadId: thread.id,
-      turnId: turn.id,
-      answer: turn.answer,
-      activeActivity: turn.activeActivity,
-      timer: null,
-      lastSentAt: now,
-    };
-    pendingDeltas.set(turn.id, delta);
-    broadcastEvent(thread.mainAgentId, {
-      type: "turn_delta",
-      threadId: thread.id,
-      turnId: turn.id,
-      answer: turn.answer,
-      activeActivity: turn.activeActivity,
-    });
-    return;
-  }
-
-  existing.answer = turn.answer;
-  existing.activeActivity = turn.activeActivity;
-
-  const elapsed = now - existing.lastSentAt;
-  if (elapsed >= DELTA_THROTTLE_MS) {
-    if (existing.timer) {
-      clearTimeout(existing.timer);
-      existing.timer = null;
-    }
-    existing.lastSentAt = now;
-    broadcastEvent(thread.mainAgentId, {
-      type: "turn_delta",
-      threadId: thread.id,
-      turnId: turn.id,
-      answer: existing.answer,
-      activeActivity: existing.activeActivity,
-    });
-    return;
-  }
-
-  if (!existing.timer) {
-    existing.timer = setTimeout(() => {
-      existing.timer = null;
-      existing.lastSentAt = Date.now();
-      broadcastEvent(existing.agentId, {
-        type: "turn_delta",
-        threadId: existing.threadId,
-        turnId: existing.turnId,
-        answer: existing.answer,
-        activeActivity: existing.activeActivity,
-      });
-    }, DELTA_THROTTLE_MS - elapsed);
-  }
-}
-
-export function clearPendingDelta(turnId: string): void {
-  const pending = pendingDeltas.get(turnId);
-  if (!pending) return;
-  if (pending.timer) {
-    clearTimeout(pending.timer);
-  }
-  pendingDeltas.delete(turnId);
-}
-
 export function markThreadArchived(thread: SidechatThread): string | null {
+  const live = threadsById.get(thread.id) ?? thread;
+  live.archived = true;
+  live.updatedAt = Date.now();
   thread.archived = true;
-  thread.updatedAt = Date.now();
+  thread.updatedAt = live.updatedAt;
 
   const remaining = [...threadsById.values()]
-    .filter((item) => item.mainAgentId === thread.mainAgentId && !item.archived)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+    .filter((item) => item.mainAgentId === live.mainAgentId && !item.archived)
+    .toSorted((a, b) => b.updatedAt - a.updatedAt);
 
-  let nextActive = activeThreadByAgent.get(thread.mainAgentId) ?? null;
-  if (nextActive === thread.id) {
+  let nextActive = activeThreadByAgent.get(live.mainAgentId) ?? null;
+  if (nextActive === live.id) {
     nextActive = remaining[0]?.id ?? null;
-    activeThreadByAgent.set(thread.mainAgentId, nextActive);
+    activeThreadByAgent.set(live.mainAgentId, nextActive);
   }
 
   scheduleSave();
-  broadcastEvent(thread.mainAgentId, {
+  broadcastEvent(live.mainAgentId, {
     type: "thread_removed",
-    threadId: thread.id,
+    threadId: live.id,
   });
-  broadcastEvent(thread.mainAgentId, {
+  broadcastEvent(live.mainAgentId, {
     type: "active_thread",
     activeThreadId: nextActive,
   });
@@ -438,8 +330,13 @@ export function clearAllPendingTimers(): void {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  for (const pending of pendingDeltas.values()) {
-    if (pending.timer) clearTimeout(pending.timer);
-  }
-  pendingDeltas.clear();
+  clearAllStreamTimers();
+}
+
+export function resetStoreForTests(): void {
+  clearAllPendingTimers();
+  threadsById.clear();
+  activeThreadByAgent.clear();
+  loadedPromise = null;
+  seq = 0;
 }

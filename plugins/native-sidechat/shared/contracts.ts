@@ -5,12 +5,20 @@ import { sidechatModeSchema } from "./settings";
 export const sidechatTurnStatusSchema = z.enum(["queued", "running", "done", "stopped", "error"]);
 export type SidechatTurnStatus = z.infer<typeof sidechatTurnStatusSchema>;
 
+export const sidechatReferenceSchema = z.object({
+  label: z.string().min(1).max(160),
+  quote: z.string().min(1).max(8000),
+  source: z.string().max(300).optional(),
+});
+export type SidechatReference = z.infer<typeof sidechatReferenceSchema>;
+
 export const sidechatTurnSchema = z.object({
   id: z.string(),
   threadId: z.string(),
   mainAgentId: z.string(),
   mode: sidechatModeSchema,
   prompt: z.string(),
+  reference: sidechatReferenceSchema.optional(),
   status: sidechatTurnStatusSchema,
   answer: z.string(),
   activeActivity: z.string().nullable(),
@@ -125,6 +133,7 @@ export const sidechatSendRpc = defineRpc({
     provider: z.string().min(1).max(120).optional(),
     model: z.string().min(1).max(200).optional(),
     forceNewThread: z.boolean().optional(),
+    reference: sidechatReferenceSchema.optional(),
   }),
   output: z.object({
     threadId: z.string(),

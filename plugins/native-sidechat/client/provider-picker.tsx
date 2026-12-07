@@ -9,8 +9,10 @@ import {
   TextInput,
 } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ProviderCatalogItem, ProviderModelItem } from "../shared/contracts";
+import { filterProviderModels } from "./stream-state";
+import { tint } from "./theme";
 
 interface ProviderPickerModalProps {
   open: boolean;
@@ -27,24 +29,13 @@ interface ProviderPickerModalProps {
   onResetToMain(): void;
 }
 
-export function ProviderPickerModal({
-  open,
-  onOpenChange,
-  theme,
-  compact,
-  providers,
-  loading,
-  selectedProvider,
-  selectedModel,
-  mainProvider,
-  mainModel,
-  onSelect,
-  onResetToMain,
-}: ProviderPickerModalProps) {
+export function ProviderPickerModal(props: ProviderPickerModalProps) {
+  const { open, onOpenChange, theme, compact, providers, selectedProvider, selectedModel } = props;
+  const { colors } = theme;
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
-  const handleOpenChange = (next: boolean) => {
+  const closeWithReset = (next: boolean) => {
     if (!next) {
       setQuery("");
       setActiveProvider(null);
@@ -52,187 +43,46 @@ export function ProviderPickerModal({
     onOpenChange(next);
   };
 
-  const resolvedProviderId = activeProvider ?? selectedProvider;
+  const resolvedId = activeProvider ?? selectedProvider;
   const currentProvider = useMemo(
     () =>
-      providers.find((p) => p.id === resolvedProviderId) ??
+      providers.find((p) => p.id === resolvedId) ??
       providers.find((p) => p.id === selectedProvider) ??
       providers[0] ??
       null,
-    [providers, resolvedProviderId, selectedProvider],
+    [providers, resolvedId, selectedProvider],
   );
-
-  const filteredModels = useMemo<readonly ProviderModelItem[]>(() => {
-    if (!currentProvider) return [];
-    const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return currentProvider.models;
-    return currentProvider.models.filter(
-      (model) =>
-        model.label.toLowerCase().includes(trimmed) ||
-        model.id.toLowerCase().includes(trimmed) ||
-        (model.description?.toLowerCase().includes(trimmed) ?? false),
-    );
-  }, [currentProvider, query]);
-
-  const canResetToMain =
-    Boolean(mainProvider && mainModel) &&
-    (selectedProvider !== mainProvider || selectedModel !== mainModel);
-
-  const styles = useMemo(
-    () => ({
-      body: {
-        backgroundColor: theme.colors.surface0,
-      },
-      topBar: {
-        paddingHorizontal: compact ? 12 : 16,
-        paddingTop: 10,
-        paddingBottom: 10,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
-        gap: 10,
-      },
-      providerScroll: {
-        flexGrow: 0,
-      },
-      providerRow: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 6,
-      },
-      providerChip: (active: boolean) => ({
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 6,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: active ? theme.colors.accent : theme.colors.border,
-        backgroundColor: active ? theme.colors.surface2 : theme.colors.surface1,
-      }),
-      providerLabel: (active: boolean) => ({
-        color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
-        fontSize: 12,
-        fontWeight: active ? ("600" as const) : ("500" as const),
-      }),
-      searchRow: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 8,
-      },
-      searchBox: {
-        flex: 1,
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 8,
-        backgroundColor: theme.colors.surface1,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: compact ? 7 : 6,
-      },
-      searchInput: {
-        flex: 1,
-        color: theme.colors.foreground,
-        fontSize: 13,
-        paddingVertical: 0,
-      },
-      resetBtn: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 4,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
-      resetText: {
-        color: theme.colors.foreground,
-        fontSize: 12,
-        fontWeight: "500" as const,
-      },
-      list: {
-        flex: 1,
-        minHeight: 0,
-      },
-      modelRow: (isSelected: boolean) => ({
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        justifyContent: "space-between" as const,
-        paddingHorizontal: compact ? 14 : 18,
-        paddingVertical: compact ? 11 : 10,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
-        backgroundColor: isSelected ? theme.colors.surface1 : theme.colors.surface0,
-        gap: 10,
-      }),
-      modelMeta: {
-        flex: 1,
-        gap: 2,
-      },
-      modelTitleRow: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 6,
-      },
-      modelLabel: {
-        color: theme.colors.foreground,
-        fontSize: 13,
-        fontWeight: "500" as const,
-      },
-      defaultBadge: {
-        paddingHorizontal: 6,
-        paddingVertical: 1,
-        borderRadius: 999,
-        backgroundColor: theme.colors.surface2,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-      },
-      defaultBadgeText: {
-        color: theme.colors.foregroundMuted,
-        fontSize: 10,
-        fontWeight: "600" as const,
-      },
-      modelSub: {
-        color: theme.colors.foregroundMuted,
-        fontSize: 11,
-      },
-      emptyWrap: {
-        padding: 24,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-        gap: 8,
-      },
-      emptyText: {
-        color: theme.colors.foregroundMuted,
-        fontSize: 13,
-        textAlign: "center" as const,
-      },
-    }),
-    [theme, compact],
+  const filteredModels = useMemo(
+    () => filterProviderModels(currentProvider, query),
+    [currentProvider, query],
   );
+  const canReset =
+    Boolean(props.mainProvider && props.mainModel) &&
+    (selectedProvider !== props.mainProvider || selectedModel !== props.mainModel);
 
   return (
     <Modal
       title="Select Provider & Model"
-      icon={<Icon name="Sparkles" size={16} color={theme.colors.accent} />}
+      icon={<Icon name="Sparkles" size={16} color={colors.accent} />}
       open={open}
-      onOpenChange={handleOpenChange}
+      onOpenChange={closeWithReset}
     >
       <Modal.Content
         scrollable={false}
-        style={styles.body}
+        style={{ backgroundColor: colors.surface0 }}
         contentContainerStyle={{ padding: 0, gap: 0 }}
       >
-        <View style={styles.topBar}>
+        <View
+          style={[
+            styles.topBar,
+            { paddingHorizontal: compact ? 12 : 16, borderBottomColor: colors.border },
+          ]}
+        >
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            style={styles.providerScroll}
-            contentContainerStyle={styles.providerRow}
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={styles.row}
           >
             {providers.map((provider) => {
               const active = currentProvider?.id === provider.id;
@@ -242,28 +92,53 @@ export function ProviderPickerModal({
                   accessibilityRole="button"
                   accessibilityLabel={`Select provider ${provider.label}`}
                   onPress={() => setActiveProvider(provider.id)}
-                  style={styles.providerChip(active)}
+                  style={[
+                    styles.row,
+                    styles.chip,
+                    {
+                      borderColor: active ? colors.accent : colors.border,
+                      backgroundColor: active ? tint(colors.accent, colors) : colors.surface1,
+                    },
+                  ]}
                 >
                   <ProviderIcon
                     provider={provider.id}
                     size={13}
-                    color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
+                    color={active ? colors.foreground : colors.foregroundMuted}
                   />
-                  <Text style={styles.providerLabel(active)}>{provider.label}</Text>
+                  <Text
+                    style={{
+                      color: active ? colors.foreground : colors.foregroundMuted,
+                      fontSize: 12,
+                      fontWeight: "500",
+                    }}
+                  >
+                    {provider.label}
+                  </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
 
-          <View style={styles.searchRow}>
-            <View style={styles.searchBox}>
-              <Icon name="Search" size={14} color={theme.colors.foregroundMuted} />
+          <View style={styles.row}>
+            <View
+              style={[
+                styles.row,
+                styles.searchBox,
+                {
+                  backgroundColor: colors.surface1,
+                  borderColor: colors.border,
+                  paddingVertical: compact ? 7 : 6,
+                },
+              ]}
+            >
+              <Icon name="Search" size={14} color={colors.foregroundMuted} />
               <TextInput
                 value={query}
                 onChangeText={setQuery}
                 placeholder="Filter models..."
-                placeholderTextColor={theme.colors.foregroundMuted}
-                style={styles.searchInput}
+                placeholderTextColor={colors.foregroundMuted}
+                style={{ flex: 1, fontSize: 13, paddingVertical: 0, color: colors.foreground }}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -273,125 +148,152 @@ export function ProviderPickerModal({
                   accessibilityLabel="Clear model filter"
                   onPress={() => setQuery("")}
                 >
-                  <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
+                  <Icon name="X" size={14} color={colors.foregroundMuted} />
                 </Pressable>
               ) : null}
             </View>
 
-            {canResetToMain ? (
+            {canReset ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Match main agent model"
                 onPress={() => {
-                  onResetToMain();
-                  onOpenChange(false);
+                  props.onResetToMain();
+                  closeWithReset(false);
                 }}
-                style={styles.resetBtn}
+                style={[
+                  styles.row,
+                  styles.resetBtn,
+                  { borderColor: colors.border, backgroundColor: colors.surface1 },
+                ]}
               >
-                <Icon name="RotateCcw" size={12} color={theme.colors.foregroundMuted} />
-                <Text style={styles.resetText}>Match main</Text>
+                <Icon name="RotateCcw" size={12} color={colors.foregroundMuted} />
+                <Text style={{ color: colors.foreground, fontSize: 12, fontWeight: "500" }}>
+                  Match main
+                </Text>
               </Pressable>
             ) : null}
           </View>
         </View>
 
-        {renderModelList({
-          loading,
-          providers,
-          currentProvider,
-          filteredModels,
-          selectedProvider,
-          selectedModel,
-          theme,
-          styles,
-          onSelect,
-          onOpenChange: handleOpenChange,
-        })}
+        <ModelListBody
+          loading={props.loading}
+          providersCount={providers.length}
+          currentProvider={currentProvider}
+          filteredModels={filteredModels}
+          selectedProvider={selectedProvider}
+          selectedModel={selectedModel}
+          theme={theme}
+          compact={compact}
+          onSelect={(providerId, modelId) => {
+            props.onSelect(providerId, modelId);
+            closeWithReset(false);
+          }}
+        />
       </Modal.Content>
     </Modal>
   );
 }
 
-function renderModelList(input: {
+interface ModelListBodyProps {
   loading: boolean;
-  providers: readonly ProviderCatalogItem[];
+  providersCount: number;
   currentProvider: ProviderCatalogItem | null;
   filteredModels: readonly ProviderModelItem[];
   selectedProvider: string;
   selectedModel: string;
   theme: PluginTheme;
-  styles: {
-    emptyWrap: Record<string, unknown>;
-    emptyText: Record<string, unknown>;
-    list: Record<string, unknown>;
-    modelRow: (selected: boolean) => Record<string, unknown>;
-    modelMeta: Record<string, unknown>;
-    modelTitleRow: Record<string, unknown>;
-    modelLabel: Record<string, unknown>;
-    defaultBadge: Record<string, unknown>;
-    defaultBadgeText: Record<string, unknown>;
-    modelSub: Record<string, unknown>;
-  };
+  compact: boolean;
   onSelect(provider: string, model: string): void;
-  onOpenChange(open: boolean): void;
-}) {
-  if (input.loading && input.providers.length === 0) {
+}
+
+function ModelListBody(p: ModelListBodyProps) {
+  const { colors } = p.theme;
+  if (p.loading && p.providersCount === 0) {
     return (
       <View style={{ flex: 1, minHeight: 160 }}>
         <Loading />
       </View>
     );
   }
-  if (!input.currentProvider || input.filteredModels.length === 0) {
+  if (!p.currentProvider || p.filteredModels.length === 0) {
     return (
-      <View style={input.styles.emptyWrap as never}>
-        <Text style={input.styles.emptyText as never}>
-          {input.providers.length === 0
+      <View style={{ padding: 24, alignItems: "center", justifyContent: "center" }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>
+          {p.providersCount === 0
             ? "No available providers reported by the daemon."
             : "No matching models for this provider."}
         </Text>
       </View>
     );
   }
-  const active = input.currentProvider;
+  const provider = p.currentProvider;
   return (
     <FlatList
-      style={input.styles.list as never}
-      data={input.filteredModels}
-      keyExtractor={(item) => `${active.id}:${item.id}`}
+      style={{ flex: 1, minHeight: 0 }}
+      data={p.filteredModels}
+      keyExtractor={(item) => `${provider.id}:${item.id}`}
       renderItem={({ item }) => {
-        const isSelected = input.selectedProvider === active.id && input.selectedModel === item.id;
+        const selected = p.selectedProvider === provider.id && p.selectedModel === item.id;
         return (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Use ${item.label} on ${active.label}`}
-            onPress={() => {
-              input.onSelect(active.id, item.id);
-              input.onOpenChange(false);
-            }}
-            style={input.styles.modelRow(isSelected) as never}
+            accessibilityLabel={`Use ${item.label} on ${provider.label}`}
+            onPress={() => p.onSelect(provider.id, item.id)}
+            style={[
+              styles.row,
+              styles.modelRow,
+              {
+                paddingHorizontal: p.compact ? 14 : 18,
+                paddingVertical: p.compact ? 11 : 10,
+                borderBottomColor: colors.border,
+                backgroundColor: selected ? tint(colors.accent, colors) : colors.surface0,
+              },
+            ]}
           >
-            <View style={input.styles.modelMeta as never}>
-              <View style={input.styles.modelTitleRow as never}>
-                <Text style={input.styles.modelLabel as never} numberOfLines={1}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <View style={styles.row}>
+                <Text
+                  style={{ color: colors.foreground, fontSize: 13, fontWeight: "500" }}
+                  numberOfLines={1}
+                >
                   {item.label}
                 </Text>
                 {item.isDefault ? (
-                  <View style={input.styles.defaultBadge as never}>
-                    <Text style={input.styles.defaultBadgeText as never}>Default</Text>
+                  <View
+                    style={[
+                      styles.badge,
+                      { backgroundColor: colors.surface2, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text
+                      style={{ color: colors.foregroundMuted, fontSize: 10, fontWeight: "500" }}
+                    >
+                      Default
+                    </Text>
                   </View>
                 ) : null}
               </View>
               {item.id !== item.label || item.description ? (
-                <Text style={input.styles.modelSub as never} numberOfLines={1}>
+                <Text style={{ color: colors.foregroundMuted, fontSize: 11 }} numberOfLines={1}>
                   {item.description || item.id}
                 </Text>
               ) : null}
             </View>
-            {isSelected ? <Icon name="Check" size={16} color={input.theme.colors.accent} /> : null}
+            {selected ? <Icon name="Check" size={16} color={colors.accent} /> : null}
           </Pressable>
         );
       }}
     />
   );
 }
+
+const styles = StyleSheet.create({
+  topBar: { paddingVertical: 10, borderBottomWidth: 1, gap: 10 },
+  row: { flexDirection: "row", alignItems: "center", gap: 6 },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1 },
+  searchBox: { flex: 1, gap: 8, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10 },
+  resetBtn: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, borderWidth: 1 },
+  modelRow: { justifyContent: "space-between", borderBottomWidth: 1, gap: 10 },
+  badge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999, borderWidth: 1 },
+});
