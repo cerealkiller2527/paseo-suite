@@ -9,6 +9,7 @@
 ## Native Paseo `0.20.0` / `0.20.1` features to adopt upon host upgrade
 
 When updating the local daemon from `0.19.1` to `0.20.1`+:
+
 - **Fast workspace switcher (`#12116`, `Ctrl+Tab` / `Alt+\``):** Retire `paseo-switcher` (`tomgrin10/switcher`) once on `0.20+`.
 - **Plugin keyboard shortcuts API (`#12122`):** Use Paseo's native shortcut registration with collision warnings and Command Center badges instead of raw DOM `keydown` listeners (`native-sidechat`, `native-chat-ux`, `native-image-studio`).
 - **Command Center sub-lists (`#12115`):** Lean on built-in models, profiles, files, and themes pickers instead of duplicating them.
@@ -23,14 +24,16 @@ When updating the local daemon from `0.19.1` to `0.20.1`+:
 ## Isolated DOM contracts (when Paseo has no API yet)
 
 Paseo `0.19.1` does not expose a native plugin API for two desktop/web surfaces:
+
 1. Chat text selection coordinates and toolbar hooks (`native-chat-ux`, `better-paseo` markdown compatibility).
 2. Injecting pasted raster images into the active composer input (`textarea[data-composer-input]`) and clicking/reading native attachment lightboxes (`[data-testid="attachment-lightbox"]`).
 
 Rules whenever a plugin needs DOM selectors:
+
 - Keep all selectors and DOM event helpers inside one file: `plugins/<slug>/client/dom-contract.ts`.
 - Guard initialization with `Platform.OS === "web" && typeof document !== "undefined"`.
 - Add the selector and the Paseo version it was verified on to the table below.
 
-| Plugin | File | Selectors used | Verified Paseo |
-| --- | --- | --- | --- |
-| _(none yet, added in Sprints 2-3)_ | - | - | `0.19.1` |
+| Plugin                             | File | Selectors used | Verified Paseo |
+| ---------------------------------- | ---- | -------------- | -------------- |
+| _(none yet, added in Sprints 2-3)_ | -    | -              | `0.19.1`       |

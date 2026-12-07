@@ -8,17 +8,17 @@ Most third-party Paseo plugins ship their own custom theme colors, selection too
 
 ## Planned and active plugins
 
-| Plugin | Status | Purpose |
-| --- | --- | --- |
-| `compact-host-monitor` | Baseline (Sprint 1 refactor) | Transport-agnostic CPU, RAM, disk, and GPU monitor across connected Paseo daemons |
-| `native-sidechat` | Baseline (Sprint 1 polish) | Parallel side chat next to the main agent without interrupting active turns |
-| `native-chat-ux` | Planned (Sprint 2) | Parent-child permissions, persistent question tray, reference quote chips, turn controls |
-| `native-image-studio` | Planned (Sprint 3) | Base64 browser screenshots, clipboard image copy, canvas annotation with callout chips |
-| `native-docs` | Planned (Sprint 4) | Native document/folder tabs and in-app chat file link routing |
-| `native-secret-broker` | Planned (Sprint 5) | Blind secret injection for browser forms and desktop login windows |
-| `native-config-sync` | Planned (Sprint 5) | Git profile backup plus live daemon-to-daemon plugin/settings sync |
-| `native-provider-hub` | Planned (Sprint 6) | Multi-account switching and guarded Claude/Codex failover |
-| `ssh-audit` | Planned (Sprint 6) | Zero-MCP cross-agent SSH/SCP/rsync activity tracking |
+| Plugin                 | Status                       | Purpose                                                                                  |
+| ---------------------- | ---------------------------- | ---------------------------------------------------------------------------------------- |
+| `compact-host-monitor` | Baseline (Sprint 1 refactor) | Transport-agnostic CPU, RAM, disk, and GPU monitor across connected Paseo daemons        |
+| `native-sidechat`      | Baseline (Sprint 1 polish)   | Parallel side chat next to the main agent without interrupting active turns              |
+| `native-chat-ux`       | Planned (Sprint 2)           | Parent-child permissions, persistent question tray, reference quote chips, turn controls |
+| `native-image-studio`  | Planned (Sprint 3)           | Base64 browser screenshots, clipboard image copy, canvas annotation with callout chips   |
+| `native-docs`          | Planned (Sprint 4)           | Native document/folder tabs and in-app chat file link routing                            |
+| `native-secret-broker` | Planned (Sprint 5)           | Blind secret injection for browser forms and desktop login windows                       |
+| `native-config-sync`   | Planned (Sprint 5)           | Git profile backup plus live daemon-to-daemon plugin/settings sync                       |
+| `native-provider-hub`  | Planned (Sprint 6)           | Multi-account switching and guarded Claude/Codex failover                                |
+| `ssh-audit`            | Planned (Sprint 6)           | Zero-MCP cross-agent SSH/SCP/rsync activity tracking                                     |
 
 ## Local setup
 

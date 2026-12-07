@@ -49,7 +49,8 @@ function writePlugin(
   );
   fs.writeFileSync(
     path.join(pluginDir, "client", "view.tsx"),
-    options.clientCode ?? 'import { useToast } from "@getpaseo/plugin/client";\nexport const v = 1;\n',
+    options.clientCode ??
+      'import { useToast } from "@getpaseo/plugin/client";\nexport const v = 1;\n',
     "utf8",
   );
   fs.writeFileSync(
@@ -91,7 +92,7 @@ describe("checkRepoRubric", () => {
     const result = checkRepoRubric(repo);
     expect(result.ok).toBe(false);
     expect(result.errors).toEqual([
-      'bloated-plugin/package.json: runtime dependencies are forbidden',
+      "bloated-plugin/package.json: runtime dependencies are forbidden",
       'bloated-plugin/package.json: script "postinstall" is forbidden',
       'bloated-plugin/package.json: script "build" is forbidden',
     ]);
@@ -100,7 +101,8 @@ describe("checkRepoRubric", () => {
   it("rejects client/server SDK boundary leaks and Alert.alert()", () => {
     const repo = makeTempRepo();
     writePlugin(repo, "leaky-plugin", {
-      clientCode: 'import fs from "node:fs";\nimport { Alert } from "react-native";\nAlert.alert("hi");\nexport const x = typeof fs;\n',
+      clientCode:
+        'import fs from "node:fs";\nimport { Alert } from "react-native";\nAlert.alert("hi");\nexport const x = typeof fs;\n',
       serverCode: 'import { View } from "react-native";\nexport const s = View;\n',
       sharedCode: 'import "@getpaseo/plugin/server";\nexport const n = 1;\n',
     });

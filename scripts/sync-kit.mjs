@@ -13,7 +13,7 @@ export function findPluginDirs(pluginsRoot) {
     .filter((entry) => entry.isDirectory())
     .map((entry) => path.join(pluginsRoot, entry.name))
     .filter((dir) => fs.existsSync(path.join(dir, "paseo-plugin.json")))
-    .sort();
+    .toSorted();
 }
 
 export function syncKit({ repoRoot, check = false }) {

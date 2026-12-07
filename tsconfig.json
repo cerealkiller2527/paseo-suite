@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": ["templates/**/*.ts", "scripts/**/*.mjs", "tests/**/*.ts", "vitest.config.ts"]
+}
