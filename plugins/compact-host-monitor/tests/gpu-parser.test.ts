@@ -2,10 +2,9 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { describe, expect, it } from "vitest";
 import { parseAppleSiliconGpu, parseNvidiaSmiGpu } from "../server/gpu";
-import { parsePsOutput, sanitizeProcessName } from "../server/processes";
 
-describe("gpu and process parsers (v1 baseline)", () => {
-  it("parses Apple Silicon ioreg IOAccelerator lines and nvidia-smi CSV", () => {
+describe("gpu parsers", () => {
+  it("parses Apple Silicon ioreg IOAccelerator lines", () => {
     const sampleIoreg = [
       '"PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=7963590656,"Tiler Utilization %"=34,"Renderer Utilization %"=45,"Device Utilization %"=45,"In use system memory"=1028161536}',
       '"model" = "Apple M5 Pro"',
@@ -23,7 +22,39 @@ describe("gpu and process parsers (v1 baseline)", () => {
       memoryTotalBytes: null,
       source: "ioreg",
     });
+  });
 
+  it("picks the higher-core accelerator block and clamps out-of-range metrics", () => {
+    const multiBlock = [
+      "+-o DisplayGPU  <class IOAccelerator>",
+      '"IOClass" = "AGXAcceleratorG15G"',
+      '"gpu-core-count" = 8',
+      '"PerformanceStatistics" = {"Device Utilization %"=10}',
+      "+-o MainGPU  <class IOAccelerator>",
+      '"model" = "Apple M4 Max"',
+      '"gpu-core-count" = 40',
+      '"PerformanceStatistics" = {"Device Utilization %"=130,"Renderer Utilization %"=82,"Tiler Utilization %"=40}',
+    ].join("\n");
+
+    expect(parseAppleSiliconGpu(multiBlock)).toEqual({
+      model: "Apple M4 Max",
+      cores: 40,
+      devicePercent: 100,
+      rendererPercent: 82,
+      tilerPercent: 40,
+      inUseBytes: null,
+      allocatedBytes: null,
+      memoryTotalBytes: null,
+      source: "ioreg",
+    });
+  });
+
+  it("returns null for empty or incomplete ioreg output", () => {
+    expect(parseAppleSiliconGpu("")).toBeNull();
+    expect(parseAppleSiliconGpu('"PerformanceStatistics" = {"Other"=10}')).toBeNull();
+  });
+
+  it("parses single and multi-GPU nvidia-smi CSV output", () => {
     expect(parseNvidiaSmiGpu("37, 2048, 24576, NVIDIA GeForce RTX 4090\n")).toEqual({
       model: "NVIDIA GeForce RTX 4090",
       cores: null,
@@ -35,6 +66,24 @@ describe("gpu and process parsers (v1 baseline)", () => {
       memoryTotalBytes: 24576 * 1024 * 1024,
       source: "nvidia-smi",
     });
+
+    expect(
+      parseNvidiaSmiGpu(
+        ["20, 1024, 16384, NVIDIA RTX A4000", "60, 3072, 16384, NVIDIA RTX A4000"].join("\n"),
+      ),
+    ).toEqual({
+      model: "NVIDIA RTX A4000 (2x)",
+      cores: null,
+      devicePercent: 40,
+      rendererPercent: null,
+      tilerPercent: null,
+      inUseBytes: 4096 * 1024 * 1024,
+      allocatedBytes: null,
+      memoryTotalBytes: 32768 * 1024 * 1024,
+      source: "nvidia-smi",
+    });
+
+    expect(parseNvidiaSmiGpu("not,enough\nNaN, 100, 200, GPU")).toBeNull();
   });
 
   it("parses live ioreg telemetry on macOS when present", () => {
@@ -58,18 +107,5 @@ describe("gpu and process parsers (v1 baseline)", () => {
     expect(gpu.model.length).toBeGreaterThan(0);
     expect(gpu.devicePercent).toBeGreaterThanOrEqual(0);
     expect(gpu.devicePercent).toBeLessThanOrEqual(100);
-  });
-
-  it("sanitizes ps output and extracts top processes", () => {
-    const samplePs = [
-      "  101  42.5 512000 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      "  202   8.0 256000 /usr/bin/node",
-    ].join("\n");
-    const parsed = parsePsOutput(samplePs);
-    expect(parsed.topCpu).toHaveLength(2);
-    expect(parsed.topMemory).toHaveLength(2);
-    expect(
-      sanitizeProcessName("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-    ).toBe("Google Chrome");
   });
 });
