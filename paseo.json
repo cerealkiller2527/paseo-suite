@@ -1,0 +1,11 @@
+{
+  "worktree": {
+    "setup": ["npm ci"]
+  },
+  "scripts": {
+    "check": { "command": "npm run check" },
+    "test": { "command": "npm test" },
+    "typecheck": { "command": "npm run typecheck" },
+    "lint": { "command": "npm run lint" }
+  }
+}

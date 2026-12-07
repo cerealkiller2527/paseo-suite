@@ -1,0 +1,31 @@
+{
+  "name": "paseo-suite",
+  "private": true,
+  "type": "module",
+  "workspaces": ["plugins/*"],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "lint": "oxlint",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "sync:kit": "node scripts/sync-kit.mjs",
+    "sync:kit:check": "node scripts/sync-kit.mjs --check",
+    "check:rubric": "node scripts/check-paseo-rubric.mjs",
+    "check": "npm run sync:kit:check && npm run check:rubric && npm run lint && npm run format:check && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.19.1",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^22.15.0",
+    "@types/react": "~19.2.0",
+    "knip": "^6.53.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "zod": "^4.4.3"
+  }
+}

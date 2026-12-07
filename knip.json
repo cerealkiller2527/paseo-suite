@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": ["references/**"],
+  "entry": ["scripts/*.mjs", "templates/**/*.ts"],
+  "workspaces": {
+    "plugins/*": {
+      "entry": ["index.client.{ts,tsx}", "index.server.{ts,tsx}", "tests/**/*.test.{ts,tsx,mjs}"]
+    }
+  }
+}

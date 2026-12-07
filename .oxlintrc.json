@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": ["node_modules/**", "references/**"],
+  "plugins": ["react", "unicorn", "typescript", "oxc", "import", "promise"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "no-unused-expressions": "error",
+    "no-useless-catch": "error",
+    "no-useless-escape": "error",
+    "no-self-assign": "error",
+    "no-shadow": "warn",
+    "no-nested-ternary": "error",
+    "no-unneeded-ternary": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/consistent-type-definitions": ["error", "interface"],
+    "react/no-array-index-key": "warn",
+    "react/jsx-no-useless-fragment": "error",
+    "max-depth": ["warn", { "max": 4 }]
+  }
+}
