@@ -24,11 +24,10 @@ export function toErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
-async function isRequestGone(paseo: PaseoApi, item: TrackedQuestionItem): Promise<boolean> {
+async function isStillPending(paseo: PaseoApi, item: TrackedQuestionItem): Promise<boolean> {
   try {
     const result = await paseo.agents.ref(item.targetAgentId).refresh();
-    if (!result) return false;
-    return !result.agent.pendingPermissions.some((request) => request.id === item.requestId);
+    return result?.agent.pendingPermissions.some((req) => req.id === item.requestId) ?? false;
   } catch {
     return false;
   }
@@ -178,6 +177,13 @@ export class QuestionStore {
     return { ok: true, targetAgentId: item.targetAgentId };
   }
 
+  // Deferred always has a way out, so a card stays live only if Paseo confirms the request.
+  private async deferUnlessPending(paseo: PaseoApi, item: TrackedQuestionItem): Promise<void> {
+    if (await isStillPending(paseo, item)) return;
+    item.status = "deferred";
+    item.updatedAt = this.now();
+  }
+
   async submit(
     paseo: PaseoApi,
     key: string,
@@ -213,7 +219,7 @@ export class QuestionStore {
         this.items.delete(key);
         return { ok: true, mode: "permission", targetAgentId: item.targetAgentId, changed: true };
       } catch (error) {
-        if (await isRequestGone(paseo, item)) item.status = "deferred";
+        await this.deferUnlessPending(paseo, item);
         return {
           ok: false,
           mode: "permission",
@@ -264,10 +270,12 @@ export class QuestionStore {
             response: { behavior: "allow", updatedInput },
           });
         } catch (error) {
+          await this.deferUnlessPending(paseo, item);
           return {
             ok: false,
             error: toErrorMessage(error, "Failed to skip optional prompt."),
-            changed: false,
+            targetAgentId: item.targetAgentId,
+            changed: true,
           };
         }
       } else {
@@ -279,10 +287,12 @@ export class QuestionStore {
           });
         } catch (error) {
           this.dismissedKeys.delete(key);
+          await this.deferUnlessPending(paseo, item);
           return {
             ok: false,
             error: toErrorMessage(error, "Failed to dismiss prompt."),
-            changed: false,
+            targetAgentId: item.targetAgentId,
+            changed: true,
           };
         }
       }

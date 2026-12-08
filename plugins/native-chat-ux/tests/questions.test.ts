@@ -462,15 +462,16 @@ describe("orchestrator persistent question lifecycle", () => {
   it.each([
     { name: "still pending", pending: [{ id: "req_1" }], status: "live" },
     { name: "gone", pending: [], status: "deferred" },
-    { name: "unknown", pending: null, status: "live" },
+    { name: "from a missing agent", pending: null, status: "deferred" },
+    { name: "unknown", pending: "throws", status: "deferred" },
   ])("after a failed live submit, request $name means $status", async ({ pending, status }) => {
     useTempHome();
     const { paseo, respondSpy, refreshSpy } = createMockPaseo();
     respondSpy.mockRejectedValue(new Error("socket closed"));
-    if (pending) {
-      refreshSpy.mockResolvedValue({ agent: { pendingPermissions: pending } });
-    } else {
+    if (pending === "throws") {
       refreshSpy.mockRejectedValue(new Error("daemon unreachable"));
+    } else {
+      refreshSpy.mockResolvedValue(pending && { agent: { pendingPermissions: pending } });
     }
     const orchestrator = new ChatUxOrchestrator();
     const agent = makeAgent("agt_flaky");
@@ -483,6 +484,28 @@ describe("orchestrator persistent question lifecycle", () => {
     const snap = await orchestrator.buildSnapshot(paseo, "agt_flaky");
     expect(snap.questions[0]?.status).toBe(status);
     expect(snap.questions[0]?.draft).toEqual(draft);
+  });
+
+  it.each([
+    { kind: "required", options: [{ label: "Yes" }], allowEmpty: false },
+    { kind: "optional", options: [], allowEmpty: true },
+  ])("lets a $kind prompt be dismissed after its request dies", async (question) => {
+    useTempHome();
+    const { paseo, respondSpy } = createMockPaseo();
+    respondSpy.mockRejectedValue(new Error("No pending permission request"));
+    const orchestrator = new ChatUxOrchestrator();
+    const agent = makeAgent("agt_dead");
+    const request = questionRequest(agent, "req_1");
+    request.request.input.questions = [{ header: "H", question: "Q?", ...question }];
+    await orchestrator.handlePermissionBefore(request, paseo);
+
+    const key = "agt_dead:req_1";
+    expect((await orchestrator.dismissQuestion(paseo, { key })).ok).toBe(false);
+    const snap = await orchestrator.buildSnapshot(paseo, "agt_dead");
+    expect(snap.questions[0]?.status).toBe("deferred");
+
+    expect(await orchestrator.dismissQuestion(paseo, { key })).toEqual({ ok: true });
+    expect(respondSpy).toHaveBeenCalledTimes(1);
   });
 
   it("retains deferred questions if sending to chat fails", async () => {
