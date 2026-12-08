@@ -13,6 +13,15 @@ type PaseoApi = PluginHandlerContext["paseo"];
 type PermissionBeforePayload = PluginHookPayload<"agent.permission.before">;
 type PermissionAfterPayload = PluginHookPayload<"agent.permission.after">;
 
+// Paseo reports its own cancellations (new message, interrupt, session close) as denies too.
+const DAEMON_CANCEL_MESSAGES = new Set([
+  "Permission request canceled",
+  "Interrupted",
+  "Claude session closed",
+  "The user answered with a message instead of approving. Their message follows.",
+  "OMP closed the question.",
+]);
+
 function toPlainRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
@@ -26,7 +35,6 @@ export function toErrorMessage(error: unknown, fallback: string): string {
 
 export class QuestionStore {
   private readonly items = new Map<string, TrackedQuestionItem>();
-  private readonly dismissedKeys = new Set<string>();
 
   constructor(private readonly now: () => number) {}
 
@@ -105,17 +113,10 @@ export class QuestionStore {
   }
 
   resolveAfter(key: string, resolution: PermissionAfterPayload["resolution"]): boolean {
-    const tracked = this.items.get(key);
-    if (!tracked) return false;
-
-    const explicitDismiss = this.dismissedKeys.delete(key);
-    if (resolution.behavior === "allow" || explicitDismiss) {
-      this.items.delete(key);
-    } else {
-      tracked.status = "deferred";
-      tracked.updatedAt = this.now();
+    if (resolution.behavior === "deny" && DAEMON_CANCEL_MESSAGES.has(resolution.message ?? "")) {
+      return false;
     }
-    return true;
+    return this.items.delete(key);
   }
 
   deferLiveForAgent(agentId: string): boolean {
@@ -135,7 +136,6 @@ export class QuestionStore {
     for (const [key, item] of this.items.entries()) {
       if (item.targetAgentId === agentId) {
         this.items.delete(key);
-        this.dismissedKeys.delete(key);
         changed = true;
       }
     }
@@ -260,14 +260,12 @@ export class QuestionStore {
           };
         }
       } else {
-        this.dismissedKeys.add(key);
         try {
           await paseo.agents.ref(item.targetAgentId).respondToPermission({
             requestId: item.requestId,
             response: { behavior: "deny", message: "Dismissed by user" },
           });
         } catch (error) {
-          this.dismissedKeys.delete(key);
           return {
             ok: false,
             error: toErrorMessage(error, "Failed to dismiss prompt."),
@@ -278,7 +276,6 @@ export class QuestionStore {
     }
 
     this.items.delete(key);
-    this.dismissedKeys.delete(key);
     return { ok: true, targetAgentId: item.targetAgentId, changed: true };
   }
 }
