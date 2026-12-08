@@ -1,0 +1,289 @@
+import path from "node:path";
+import type { PluginHookPayload } from "@getpaseo/plugin/server";
+
+type AgentPermissionRequest = PluginHookPayload<"agent.permission.before">["request"];
+
+export interface ScopedAutoApproveInput {
+  request: AgentPermissionRequest;
+  childCwd: string;
+  allowedRoots: readonly string[];
+}
+
+export interface ScopedAutoApproveDecision {
+  allow: boolean;
+  reason: string;
+}
+
+const SAFE_SHELL_PREFIXES = [
+  "npm test",
+  "npm run test",
+  "npm run check",
+  "npm run lint",
+  "npm run typecheck",
+  "npx vitest",
+  "npx tsc --noEmit",
+  "pytest",
+  "cargo test",
+  "go test",
+  "git status",
+  "git diff",
+  "git log",
+] as const;
+
+const SHELL_METACHARS = /[;\n\r\0|&`<>]|\$\(|\$\{/;
+
+function resolveTargetPath(rawPath: string, baseCwd: string): string | null {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes("\0")) {
+    return null;
+  }
+  if (path.isAbsolute(trimmed)) {
+    return path.resolve(trimmed);
+  }
+  if (!baseCwd || !path.isAbsolute(baseCwd)) {
+    return null;
+  }
+  return path.resolve(baseCwd, trimmed);
+}
+
+function normalizeRoots(allowedRoots: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const root of allowedRoots) {
+    const trimmed = root.trim();
+    if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) {
+      continue;
+    }
+    const resolved = path.resolve(trimmed);
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      out.push(resolved);
+    }
+  }
+  return out;
+}
+
+function isInsideAnyRoot(
+  resolvedPath: string,
+  roots: readonly string[],
+  strictChildOnly: boolean,
+): boolean {
+  for (const root of roots) {
+    const rel = path.relative(root, resolvedPath);
+    if (rel === "") {
+      if (!strictChildOnly) return true;
+      continue;
+    }
+    if (
+      rel !== ".." &&
+      !rel.startsWith(`..${path.sep}`) &&
+      !rel.startsWith("../") &&
+      !path.isAbsolute(rel)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSensitiveFilename(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower.startsWith(".env")) return true;
+  if (lower.startsWith("si-secret-")) return true;
+  if (lower === ".npmrc" || lower === ".netrc") return true;
+  if (/\.(pem|key|p12|pfx)$/i.test(lower)) return true;
+  if (/^id_(rsa|ed25519|ecdsa|dsa)/i.test(lower)) return true;
+  return false;
+}
+
+function isBlockedPath(
+  resolvedPath: string,
+  roots: readonly string[],
+  forbidGit: boolean,
+): boolean {
+  if (isSensitiveFilename(path.basename(resolvedPath))) {
+    return true;
+  }
+  const allSegments = resolvedPath.split(/[\\/]+/).filter(Boolean);
+  for (const segment of allSegments) {
+    const lower = segment.toLowerCase();
+    if (lower.startsWith("si-secret-") || lower === ".ssh") {
+      return true;
+    }
+  }
+  if (!forbidGit) {
+    return false;
+  }
+  for (const root of roots) {
+    const rel = path.relative(root, resolvedPath);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+    const relSegments = rel.split(/[\\/]+/).filter(Boolean);
+    if (relSegments.some((segment) => segment.toLowerCase() === ".git")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function evaluatePathTool(
+  rawPath: unknown,
+  childCwd: string,
+  roots: readonly string[],
+  options: { strictChildOnly: boolean; forbidGit: boolean; verb: string },
+): ScopedAutoApproveDecision {
+  if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
+    return { allow: false, reason: `Missing file path for ${options.verb} request.` };
+  }
+  const resolved = resolveTargetPath(rawPath, childCwd);
+  if (!resolved) {
+    return { allow: false, reason: `Unable to resolve path for ${options.verb}.` };
+  }
+  if (!isInsideAnyRoot(resolved, roots, options.strictChildOnly)) {
+    return { allow: false, reason: `Path escapes allowed workspace roots: ${rawPath}` };
+  }
+  if (isBlockedPath(resolved, roots, options.forbidGit)) {
+    return { allow: false, reason: `Sensitive or protected path blocked: ${rawPath}` };
+  }
+  return { allow: true, reason: `Allowed scoped ${options.verb} inside workspace roots.` };
+}
+
+function evaluateSearchTool(
+  detail: Extract<NonNullable<AgentPermissionRequest["detail"]>, { type: "search" }>,
+  childCwd: string,
+  roots: readonly string[],
+): ScopedAutoApproveDecision {
+  if (detail.toolName === "web_search") {
+    return { allow: false, reason: "Web search is outside scoped workspace auto-approve." };
+  }
+
+  const candidatePaths: string[] = [];
+  if (Array.isArray(detail.filePaths)) {
+    for (const p of detail.filePaths) {
+      if (typeof p === "string" && p.trim().length > 0) {
+        candidatePaths.push(p);
+      }
+    }
+  }
+  const extraRecord = detail as Record<string, unknown>;
+  for (const field of ["filePath", "path"]) {
+    const val = extraRecord[field];
+    if (typeof val === "string" && val.trim().length > 0) {
+      candidatePaths.push(val);
+    }
+  }
+
+  for (const candidate of candidatePaths) {
+    const decision = evaluatePathTool(candidate, childCwd, roots, {
+      strictChildOnly: false,
+      forbidGit: false,
+      verb: "search",
+    });
+    if (!decision.allow) return decision;
+  }
+
+  const resolvedCwd = resolveTargetPath(childCwd, childCwd);
+  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd, roots, false)) {
+    return { allow: false, reason: "Search working directory is outside allowed roots." };
+  }
+
+  if (detail.toolName === "glob") {
+    const query = detail.query.trim();
+    if (
+      query.startsWith("/") ||
+      query.startsWith("~") ||
+      /(^|[\\/])\.\.([\\/]|$)/.test(query) ||
+      isSensitiveFilename(path.basename(query))
+    ) {
+      return { allow: false, reason: "Glob pattern targets outside roots or sensitive files." };
+    }
+  }
+
+  return { allow: true, reason: "Allowed scoped workspace search." };
+}
+
+function evaluateShellTool(
+  detail: Extract<NonNullable<AgentPermissionRequest["detail"]>, { type: "shell" }>,
+  childCwd: string,
+  roots: readonly string[],
+): ScopedAutoApproveDecision {
+  const effectiveCwd = detail.cwd ?? childCwd;
+  const resolvedCwd = resolveTargetPath(effectiveCwd, childCwd);
+  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd, roots, false)) {
+    return { allow: false, reason: "Shell working directory is outside allowed workspace roots." };
+  }
+
+  const rawCommand = detail.command;
+  if (typeof rawCommand !== "string" || rawCommand.trim().length === 0) {
+    return { allow: false, reason: "Missing shell command." };
+  }
+  if (SHELL_METACHARS.test(rawCommand)) {
+    return { allow: false, reason: "Shell metacharacters or newlines are not auto-approved." };
+  }
+
+  const normalized = rawCommand.trim().replace(/[ \t]+/g, " ");
+  const matchedPrefix = SAFE_SHELL_PREFIXES.find(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix} `),
+  );
+  if (!matchedPrefix) {
+    return { allow: false, reason: "Command is not in the safe test/check allowlist." };
+  }
+
+  if (
+    matchedPrefix.startsWith("git ") &&
+    /\s--(?:output(?:=|\s|$)|ext-diff(?:\s|$)|exec(?:=|\s|$)|upload-pack(?:=|\s|$))/i.test(
+      normalized,
+    )
+  ) {
+    return { allow: false, reason: "Git write or execution flag is not auto-approved." };
+  }
+
+  return { allow: true, reason: `Allowed safe shell command (${matchedPrefix}).` };
+}
+
+export function evaluateScopedAutoApprove(
+  input: ScopedAutoApproveInput,
+): ScopedAutoApproveDecision {
+  const { request, childCwd, allowedRoots } = input;
+  if (request.kind !== "tool") {
+    return { allow: false, reason: `Request kind "${request.kind}" requires manual approval.` };
+  }
+  if (!request.detail) {
+    return { allow: false, reason: "Missing tool call detail." };
+  }
+
+  const roots = normalizeRoots(allowedRoots);
+  if (roots.length === 0) {
+    return { allow: false, reason: "No valid allowed workspace roots." };
+  }
+
+  const detail = request.detail;
+  switch (detail.type) {
+    case "read":
+      return evaluatePathTool(detail.filePath, childCwd, roots, {
+        strictChildOnly: false,
+        forbidGit: false,
+        verb: "read",
+      });
+    case "search":
+      return evaluateSearchTool(detail, childCwd, roots);
+    case "edit":
+      return evaluatePathTool(detail.filePath, childCwd, roots, {
+        strictChildOnly: true,
+        forbidGit: true,
+        verb: "edit",
+      });
+    case "write":
+      return evaluatePathTool(detail.filePath, childCwd, roots, {
+        strictChildOnly: true,
+        forbidGit: true,
+        verb: "write",
+      });
+    case "shell":
+      return evaluateShellTool(detail, childCwd, roots);
+    default:
+      return {
+        allow: false,
+        reason: `Tool type "${detail.type}" requires manual approval.`,
+      };
+  }
+}

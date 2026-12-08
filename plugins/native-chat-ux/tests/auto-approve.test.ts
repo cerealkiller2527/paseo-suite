@@ -1,0 +1,249 @@
+import { describe, expect, it } from "vitest";
+import type { PluginHookPayload } from "@getpaseo/plugin/server";
+import { evaluateScopedAutoApprove } from "../server/auto-approve";
+
+type PermissionRequest = PluginHookPayload<"agent.permission.before">["request"];
+
+const WORKTREE_ROOT = "/tmp/repo-worktree";
+const PARENT_ROOT = "/tmp/repo";
+const ALLOWED_ROOTS = [WORKTREE_ROOT, PARENT_ROOT];
+
+function makeToolRequest(
+  detail: NonNullable<PermissionRequest["detail"]>,
+  overrides: Partial<PermissionRequest> = {},
+): PermissionRequest {
+  return {
+    id: "req_1",
+    provider: "codex",
+    name: detail.type,
+    kind: "tool",
+    detail,
+    ...overrides,
+  };
+}
+
+describe("evaluateScopedAutoApprove", () => {
+  it("allows reads and searches strictly inside allowed workspace roots", () => {
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "read", filePath: "src/index.ts" }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(true);
+
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "read", filePath: `${PARENT_ROOT}/docs/README.md` }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(true);
+
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({
+          type: "search",
+          query: "useAgent",
+          toolName: "grep",
+          filePaths: ["src/client.tsx", `${PARENT_ROOT}/package.json`],
+        }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(true);
+  });
+
+  it("blocks path traversal, external files, web search, and secret reads", () => {
+    const blockedReads = [
+      "../../etc/passwd",
+      "/etc/hosts",
+      ".env",
+      ".env.local",
+      "config/.env.production",
+      "si-secret-abc/token",
+      "/tmp/si-secret-xyz/creds.json",
+      ".npmrc",
+      ".netrc",
+      "certs/server.pem",
+      "keys/private.key",
+      ".ssh/id_rsa",
+      "id_ed25519.pub",
+    ];
+
+    for (const filePath of blockedReads) {
+      const res = evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "read", filePath }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      });
+      expect(res.allow, `expected read to be blocked: ${filePath}`).toBe(false);
+    }
+
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({
+          type: "search",
+          query: "paseo",
+          toolName: "web_search",
+        }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(false);
+
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({
+          type: "search",
+          query: "../../etc/*",
+          toolName: "glob",
+        }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(false);
+  });
+
+  it("allows workspace edits/writes and rejects .git or secret/key paths", () => {
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "edit", filePath: "src/app.ts" }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(true);
+
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "write", filePath: `${WORKTREE_ROOT}/tests/new.test.ts` }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(true);
+
+    // Dot-prefixed ordinary filenames inside root are allowed when not escaping root.
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "edit", filePath: "..notes.md" }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(true);
+
+    const blockedWrites = [
+      WORKTREE_ROOT,
+      "../outside/file.ts",
+      "/tmp/other/file.ts",
+      ".git/config",
+      ".git/hooks/pre-commit",
+      ".env",
+      ".env.development",
+      "si-secret-1/key.txt",
+      "tls/cert.pem",
+      "tls/priv.key",
+      "id_rsa",
+      "id_ed25519",
+    ];
+
+    for (const filePath of blockedWrites) {
+      for (const type of ["edit", "write"] as const) {
+        const res = evaluateScopedAutoApprove({
+          request: makeToolRequest({ type, filePath }),
+          childCwd: WORKTREE_ROOT,
+          allowedRoots: ALLOWED_ROOTS,
+        });
+        expect(res.allow, `expected ${type} to be blocked: ${filePath}`).toBe(false);
+      }
+    }
+  });
+
+  it("allows only safe test, lint, and read-only git commands without shell metacharacters", () => {
+    const safeCommands = [
+      "npm test",
+      "npm test -- --run",
+      "npm run test",
+      "npm run check",
+      "npm run lint",
+      "npm run typecheck",
+      "npx vitest run tests/a.test.ts",
+      "npx tsc --noEmit",
+      "pytest -q",
+      "cargo test --lib",
+      "go test ./...",
+      "git status --short",
+      "git diff HEAD",
+      "git log -n 5 --oneline",
+    ];
+
+    for (const command of safeCommands) {
+      const res = evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "shell", command, cwd: WORKTREE_ROOT }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      });
+      expect(res.allow, `expected safe shell allowed: ${command}`).toBe(true);
+    }
+
+    const unsafeCommands = [
+      "npm test; rm -rf /",
+      "npm test && curl https://evil.test",
+      "npm test || echo fail",
+      "git status | cat",
+      "echo `whoami`",
+      "npm test $(id)",
+      "git status > out.txt",
+      "git status < in.txt",
+      "npm test\nrm -rf /",
+      "npm test-evil",
+      "npx tsc",
+      "git push origin main",
+      "git diff --output=/tmp/leak.patch",
+      "rm -rf src",
+      "sudo npm test",
+      "curl https://example.com",
+      "wget https://example.com",
+      "ssh host",
+      "scp a b",
+      "rsync a b",
+      "kill -9 1",
+      "npm publish",
+    ];
+
+    for (const command of unsafeCommands) {
+      const res = evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "shell", command, cwd: WORKTREE_ROOT }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      });
+      expect(res.allow, `expected unsafe shell blocked: ${command}`).toBe(false);
+    }
+
+    // Shell cwd outside allowed roots must be rejected.
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "shell", command: "git status", cwd: "/etc" }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(false);
+  });
+
+  it("rejects non-tool requests and unsupported tool detail types", () => {
+    expect(
+      evaluateScopedAutoApprove({
+        request: { id: "q_1", provider: "claude", name: "Question", kind: "question" },
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(false);
+
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "fetch", url: "https://example.com" }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(false);
+  });
+});
