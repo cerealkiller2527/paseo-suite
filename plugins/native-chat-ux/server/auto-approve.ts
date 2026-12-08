@@ -285,11 +285,7 @@ function isRunnerControlPath(relSegments: readonly string[]): boolean {
   return RUNNER_CONTROL_PATTERNS.some((pattern) => pattern.test(name));
 }
 
-function isBlockedPath(
-  resolvedPath: string,
-  roots: readonly string[],
-  forWrite: boolean,
-): boolean {
+function isBlockedPath(resolvedPath: string, roots: readonly string[], forWrite: boolean): boolean {
   if (isSensitiveFilename(path.basename(resolvedPath))) {
     return true;
   }
@@ -422,7 +418,10 @@ function evaluateShellTool(
   const args = normalized.slice(rule.prefix.length).split(" ").filter(Boolean);
   const badArg = args.find((arg) => !isAllowedShellToken(arg, rule));
   if (badArg !== undefined) {
-    return { allow: false, reason: `Argument "${badArg}" is not on the safe list for ${rule.prefix}.` };
+    return {
+      allow: false,
+      reason: `Argument "${badArg}" is not on the safe list for ${rule.prefix}.`,
+    };
   }
 
   return { allow: true, reason: `Allowed safe shell command (${rule.prefix}).` };

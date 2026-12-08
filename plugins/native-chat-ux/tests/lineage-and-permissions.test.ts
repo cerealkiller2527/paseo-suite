@@ -310,7 +310,10 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
       ["req_shell", { type: "shell", command: "git status" }],
     ] as const) {
       await orchestrator.handlePermissionBefore(
-        { agent: child, request: { id, provider: "codex", name: detail.type, kind: "tool", detail } },
+        {
+          agent: child,
+          request: { id, provider: "codex", name: detail.type, kind: "tool", detail },
+        },
         paseo,
       );
     }
