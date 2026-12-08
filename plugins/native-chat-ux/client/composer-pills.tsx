@@ -98,12 +98,9 @@ function createPopoverFrame(client: PluginClientContext, mode: "subagents" | "qu
                   subagents={session.state.subagents}
                   timelineSubagents={session.state.timelineSubagents}
                   bubbledPermissions={session.state.bubbledPermissions}
-                  scopedAutoApprove={session.state.scopedAutoApprove}
                   pendingPermissionKey={session.pendingPermissionKey}
                   pendingStopAgentId={session.pendingStopAgentId}
-                  pendingAutoApprove={session.pendingAutoApprove}
                   actionError={session.actionError}
-                  onToggleAutoApprove={session.toggleAutoApprove}
                   onRespondPermission={session.respondPermission}
                   onStopAgent={session.stopAgent}
                 />

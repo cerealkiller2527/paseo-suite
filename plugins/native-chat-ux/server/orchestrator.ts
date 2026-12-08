@@ -7,7 +7,6 @@ import { PermissionBroker } from "./permission-broker";
 import { loadPersistedState, savePersistedState } from "./persist";
 import { QuestionStore, toErrorMessage } from "./question-store";
 import { AgentStreamBus, defaultExecFile, type ExecFileFn } from "./stream-bus";
-import { WorkspaceRoots } from "./workspace-roots";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type Hook<Name extends keyof PluginHooks> = PluginHookPayload<Name>;
@@ -25,7 +24,6 @@ export class ChatUxOrchestrator {
   private readonly permissionBroker: PermissionBroker;
   private readonly questionStore: QuestionStore;
   private readonly execFile: ExecFileFn;
-  private readonly workspaceRoots: WorkspaceRoots;
 
   private settings: ChatUxSettings = DEFAULT_CHAT_UX_SETTINGS;
   private initPromise: Promise<void> | null = null;
@@ -35,7 +33,6 @@ export class ChatUxOrchestrator {
     const now = options.now ?? Date.now;
     this.execFile = options.execFile ?? defaultExecFile;
     this.permissionBroker = new PermissionBroker(now);
-    this.workspaceRoots = new WorkspaceRoots(this.execFile, now);
     this.questionStore = new QuestionStore(now);
   }
 
@@ -52,7 +49,6 @@ export class ChatUxOrchestrator {
       this.initPromise = (async () => {
         const persisted = await loadPersistedState();
         this.questionStore.loadFromRecord(persisted.questions);
-        this.permissionBroker.loadAutoApprove(persisted.autoApproveParents);
       })();
     }
     await this.initPromise;
@@ -75,16 +71,7 @@ export class ChatUxOrchestrator {
     void savePersistedState({
       version: 1,
       questions: this.questionStore.toRecord(),
-      autoApproveParents: this.permissionBroker.toAutoApproveRecord(),
     });
-  }
-
-  // The flag lives on the root parent: that is where the permission hook reads it.
-  isAutoApproveEnabled(agentId: string): boolean {
-    return this.permissionBroker.isAutoApproveEnabled(
-      this.lineage.getRootParentId(agentId),
-      this.settings.defaultScopedAutoApprove,
-    );
   }
 
   private syncAttention(agentId: string): void {
@@ -127,7 +114,6 @@ export class ChatUxOrchestrator {
       timelineSubagents,
       bubbledPermissions: this.permissionBroker.listForSubtree(targetAgentId, descendantIds),
       questions: this.questionStore.listForSubtree(targetAgentId, descendantIds),
-      scopedAutoApprove: this.isAutoApproveEnabled(targetAgentId),
     };
   }
 
@@ -156,20 +142,10 @@ export class ChatUxOrchestrator {
     }
 
     const isChild = Boolean(agent.parentAgentId) || rootParentId !== agent.id;
-    if (!isChild) return;
+    if (!isChild || !this.settings.bubbleChildPermissions) return;
 
-    const bubbled = await this.permissionBroker.handleChildPermissionBefore({
-      paseo,
-      payload,
-      allowedRoots: () =>
-        this.workspaceRoots.resolve(this.lineage.getNode(rootParentId)?.cwd, agent.cwd),
-      rootParentId,
-      defaultAutoApprove: this.settings.defaultScopedAutoApprove,
-      bubbleChildPermissions: this.settings.bubbleChildPermissions,
-    });
-    if (bubbled) {
-      await this.commitAndNotify(paseo, agent.id, { targets: ancestors });
-    }
+    this.permissionBroker.bubbleChildPermission(payload, rootParentId);
+    await this.commitAndNotify(paseo, agent.id, { targets: ancestors });
   }
 
   async handlePermissionAfter(
@@ -226,10 +202,9 @@ export class ChatUxOrchestrator {
 
     this.permissionBroker.clearForAgent(agentId);
     const deletedQuestions = this.questionStore.deleteForAgent(agentId);
-    const deletedAutoApprove = this.permissionBroker.deleteAutoApprove(agentId);
     this.lineage.removeAgent(agentId);
     await this.commitAndNotify(paseo, agentId, {
-      save: deletedQuestions || deletedAutoApprove,
+      save: deletedQuestions,
       targets: ancestors,
     });
   }
@@ -241,18 +216,6 @@ export class ChatUxOrchestrator {
     const changed = this.questionStore.deferLiveForAgent(agentId);
     this.lineage.setStatus(agentId, "closed");
     await this.commitAndNotify(paseo, agentId, { save: changed });
-  }
-
-  async setAutoApprove(
-    paseo: PaseoApi,
-    input: { agentId: string; enabled: boolean },
-  ): Promise<{ scopedAutoApprove: boolean }> {
-    await this.ensureInitialized(paseo);
-    const rootId = this.lineage.getRootParentId(input.agentId);
-    this.permissionBroker.setAutoApprove(rootId, input.enabled);
-    const tree = [rootId, ...this.lineage.listDescendants(rootId).map((node) => node.id)];
-    await this.commitAndNotify(paseo, input.agentId, { save: true, targets: tree });
-    return { scopedAutoApprove: this.isAutoApproveEnabled(input.agentId) };
   }
 
   async respondPermission(

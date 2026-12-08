@@ -8,7 +8,6 @@ import {
   chatuxDismissQuestionRpc,
   chatuxRespondPermissionRpc,
   chatuxSaveQuestionDraftRpc,
-  chatuxSetAutoApproveRpc,
   chatuxStopAgentRpc,
   chatuxSubmitQuestionRpc,
 } from "../shared/contracts";
@@ -19,7 +18,6 @@ const EMPTY_STATE: AgentOrchestrationState = {
   timelineSubagents: [],
   bubbledPermissions: [],
   questions: [],
-  scopedAutoApprove: false,
 };
 
 function readErrorMessage(error: unknown, fallback: string): string {
@@ -33,7 +31,6 @@ export function useChatUxState(agentId: string) {
   const [pendingPermissionKey, setPendingPermissionKey] = useState<string | null>(null);
   const [pendingQuestionKey, setPendingQuestionKey] = useState<string | null>(null);
   const [pendingStopAgentId, setPendingStopAgentId] = useState<string | null>(null);
-  const [pendingAutoApprove, setPendingAutoApprove] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [questionErrorByKey, setQuestionErrorByKey] = useState<Record<string, string>>({});
 
@@ -46,7 +43,6 @@ export function useChatUxState(agentId: string) {
   }, []);
   const streamState = useSubscription(chatUxAgentStream, subInput, handleEvent);
 
-  const setAutoApproveRpc = useRpc(chatuxSetAutoApproveRpc);
   const respondPermissionRpc = useRpc(chatuxRespondPermissionRpc);
   const saveDraftRpc = useRpc(chatuxSaveQuestionDraftRpc);
   const submitQuestionRpc = useRpc(chatuxSubmitQuestionRpc);
@@ -64,28 +60,6 @@ export function useChatUxState(agentId: string) {
       return { ...prev, [key]: message };
     });
   }, []);
-
-  const toggleAutoApprove = useCallback(
-    async (enabled: boolean) => {
-      setPendingAutoApprove(true);
-      setActionError(null);
-      try {
-        const res = await setAutoApproveRpc({ agentId, enabled });
-        setState((prev) => ({ ...prev, scopedAutoApprove: res.scopedAutoApprove }));
-        toast.show(
-          res.scopedAutoApprove ? "Scoped auto-approve enabled" : "Scoped auto-approve disabled",
-          { variant: "success" },
-        );
-      } catch (error) {
-        const msg = readErrorMessage(error, "Failed to update scoped auto-approve.");
-        setActionError(msg);
-        toast.error(msg);
-      } finally {
-        setPendingAutoApprove(false);
-      }
-    },
-    [agentId, setAutoApproveRpc, toast],
-  );
 
   const respondPermission = useCallback(
     async (input: {
@@ -211,10 +185,8 @@ export function useChatUxState(agentId: string) {
     pendingPermissionKey,
     pendingQuestionKey,
     pendingStopAgentId,
-    pendingAutoApprove,
     actionError,
     questionErrorByKey,
-    toggleAutoApprove,
     respondPermission,
     saveQuestionDraft,
     submitQuestion,

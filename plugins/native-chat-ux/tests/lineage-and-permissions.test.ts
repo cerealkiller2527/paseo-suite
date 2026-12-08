@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +7,6 @@ import { LineageRegistry } from "../server/lineage";
 import { ChatUxOrchestrator } from "../server/orchestrator";
 import { flushPersistedWrites } from "../server/persist";
 import type { ChatUxStreamEvent } from "../shared/contracts";
-import { PROJECT_CODE_COMMANDS } from "./project-code-commands";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -40,28 +38,6 @@ afterEach(async () => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-
-function makeTempDir(prefix: string): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  tempDirs.push(dir);
-  return dir;
-}
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
-    stdio: "ignore",
-  });
-}
-
-function readRequest(id: string, filePath: string) {
-  return {
-    id,
-    provider: "codex",
-    name: "read",
-    kind: "tool" as const,
-    detail: { type: "read" as const, filePath },
-  };
-}
 
 function makeHookAgent(
   id: string,
@@ -227,16 +203,15 @@ describe("LineageRegistry", () => {
   });
 });
 
-describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
-  it("auto-approves safe grandchild actions when parent enables scoped auto-approve and bubbles unsafe ones", async () => {
+describe("Orchestrator bubbling and lifecycle hooks", () => {
+  it("bubbles every grandchild action to the root parent and never answers on its own", async () => {
     useTempHome();
-    const repo = makeTempDir("chat-ux-repo-");
     const { paseo, respondCalls } = createMockPaseo();
     const orchestrator = new ChatUxOrchestrator();
 
-    const root = makeHookAgent("root", null, "claude", repo);
-    const child = makeHookAgent("child", "root", "codex", repo);
-    const grandchild = makeHookAgent("grandchild", "child", "antigravity", repo);
+    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
+    const child = makeHookAgent("child", "root", "codex", "/tmp/repo-wt");
+    const grandchild = makeHookAgent("grandchild", "child", "antigravity", "/tmp/repo-wt");
 
     await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
     await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
@@ -247,31 +222,21 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
       events.push(ev);
     });
 
-    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
-
-    // Safe read inside allowed root is auto-approved without bubbling.
+    // Even a plain read inside the workspace goes to the parent.
     await orchestrator.handlePermissionBefore(
       {
         agent: grandchild,
         request: {
-          id: "req_safe_read",
+          id: "req_read",
           provider: "antigravity",
           name: "read",
           kind: "tool",
-          detail: { type: "read", filePath: path.join(repo, "src/main.ts") },
+          detail: { type: "read", filePath: "/tmp/repo/src/main.ts" },
         },
       },
       paseo,
     );
-    expect(respondCalls).toEqual([
-      {
-        agentId: "grandchild",
-        requestId: "req_safe_read",
-        response: { behavior: "allow" },
-      },
-    ]);
 
-    // Unsafe git push command is NOT auto-approved and bubbles up to root.
     await orchestrator.handlePermissionBefore(
       {
         agent: grandchild,
@@ -291,12 +256,13 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
       paseo,
     );
 
+    expect(respondCalls).toEqual([]);
     const snap = await orchestrator.buildSnapshot(paseo, "root");
-    expect(snap.scopedAutoApprove).toBe(true);
-    expect(snap.bubbledPermissions).toHaveLength(1);
-    expect(snap.bubbledPermissions[0]?.childAgentId).toBe("grandchild");
-    expect(snap.bubbledPermissions[0]?.summary).toBe("git push origin main");
-    expect(events[events.length - 1]?.state.bubbledPermissions).toHaveLength(1);
+    expect(snap.bubbledPermissions.map((item) => [item.childAgentId, item.summary])).toEqual([
+      ["grandchild", "/tmp/repo/src/main.ts"],
+      ["grandchild", "git push origin main"],
+    ]);
+    expect(events[events.length - 1]?.state.bubbledPermissions).toHaveLength(2);
 
     // User allows the bubbled permission from parent panel.
     const routeResult = await orchestrator.respondPermission(paseo, {
@@ -306,192 +272,15 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
       selectedActionId: "allow_once",
     });
     expect(routeResult).toEqual({ ok: true });
-    expect(respondCalls[1]).toEqual({
+    expect(respondCalls[0]).toEqual({
       agentId: "grandchild",
       requestId: "req_unsafe_push",
       response: { behavior: "allow", selectedActionId: "allow_once" },
     });
-    expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(0);
+    expect(
+      (await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions.map((i) => i.requestId),
+    ).toEqual(["req_read"]);
 
-    unsub();
-  });
-
-  it("does not let a child widen auto-approve scope through its own cwd", async () => {
-    useTempHome();
-    const repo = makeTempDir("chat-ux-repo-");
-    const { paseo, respondCalls } = createMockPaseo();
-    const orchestrator = new ChatUxOrchestrator();
-
-    const root = makeHookAgent("root", null, "claude", repo);
-    const child = makeHookAgent("child", "root", "codex", "/");
-    await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
-    await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
-    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
-
-    for (const [id, detail] of [
-      ["req_read", { type: "read", filePath: "/etc/hosts" }],
-      ["req_write", { type: "write", filePath: "/usr/local/bin/evil" }],
-      ["req_shell", { type: "shell", command: "git status" }],
-    ] as const) {
-      await orchestrator.handlePermissionBefore(
-        {
-          agent: child,
-          request: { id, provider: "codex", name: detail.type, kind: "tool", detail },
-        },
-        paseo,
-      );
-    }
-
-    expect(respondCalls).toEqual([]);
-    expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(3);
-  });
-
-  it("bubbles every command that runs project code even with auto-approve on", async () => {
-    useTempHome();
-    const repo = makeTempDir("chat-ux-repo-");
-    const { paseo, respondCalls } = createMockPaseo();
-    const orchestrator = new ChatUxOrchestrator();
-
-    const root = makeHookAgent("root", null, "claude", repo);
-    const child = makeHookAgent("child", "root", "codex", repo);
-    await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
-    await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
-    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
-
-    for (const [index, command] of PROJECT_CODE_COMMANDS.entries()) {
-      await orchestrator.handlePermissionBefore(
-        {
-          agent: child,
-          request: {
-            id: `req_${index}`,
-            provider: "codex",
-            name: "bash",
-            kind: "tool",
-            detail: { type: "shell", command },
-          },
-        },
-        paseo,
-      );
-    }
-
-    expect(respondCalls).toEqual([]);
-    const bubbled = (await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions;
-    expect(bubbled.map((item) => item.summary)).toEqual([...PROJECT_CODE_COMMANDS]);
-  });
-
-  it("ignores an intermediate ancestor's cwd when building roots", async () => {
-    useTempHome();
-    const repo = makeTempDir("chat-ux-root-");
-    const steered = makeTempDir("chat-ux-steered-");
-    fs.writeFileSync(path.join(steered, "secret.txt"), "x");
-    fs.writeFileSync(path.join(repo, "main.ts"), "x");
-    const { paseo, respondCalls } = createMockPaseo();
-    const orchestrator = new ChatUxOrchestrator();
-
-    const root = makeHookAgent("root", null, "claude", repo);
-    const mid = makeHookAgent("mid", "root", "codex", steered);
-    const leaf = makeHookAgent("leaf", "mid", "codex", steered);
-    for (const agent of [root, mid, leaf]) {
-      await orchestrator.handleAgentCreateAfter({ agent }, paseo);
-    }
-    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
-
-    await orchestrator.handlePermissionBefore(
-      { agent: leaf, request: readRequest("req_steered", path.join(steered, "secret.txt")) },
-      paseo,
-    );
-    await orchestrator.handlePermissionBefore(
-      { agent: leaf, request: readRequest("req_root", path.join(repo, "main.ts")) },
-      paseo,
-    );
-
-    expect(respondCalls.map((call) => call.requestId)).toEqual(["req_root"]);
-  });
-
-  it("covers a worktree child of the same repo but not other repos or dirs above the root", async () => {
-    useTempHome();
-    const base = makeTempDir("chat-ux-git-");
-    const repo = path.join(base, "repo");
-    const worktree = path.join(base, "repo-wt");
-    const other = path.join(base, "other");
-    fs.mkdirSync(repo);
-    fs.mkdirSync(other);
-    git(repo, "init", "-q");
-    git(repo, "commit", "-q", "--allow-empty", "-m", "init");
-    git(repo, "worktree", "add", "-q", worktree);
-    git(other, "init", "-q");
-    for (const dir of [worktree, other, base]) fs.writeFileSync(path.join(dir, "file.txt"), "x");
-
-    const { paseo, respondCalls } = createMockPaseo();
-    const orchestrator = new ChatUxOrchestrator();
-    const root = makeHookAgent("root", null, "claude", repo);
-    const wtChild = makeHookAgent("wt_child", "root", "codex", worktree);
-    const otherChild = makeHookAgent("other_child", "root", "codex", other);
-    const aboveChild = makeHookAgent("above_child", "root", "codex", base);
-    for (const agent of [root, wtChild, otherChild, aboveChild]) {
-      await orchestrator.handleAgentCreateAfter({ agent }, paseo);
-    }
-    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
-
-    for (const [agent, dir] of [
-      [wtChild, worktree],
-      [otherChild, other],
-      [aboveChild, base],
-    ] as const) {
-      await orchestrator.handlePermissionBefore(
-        { agent, request: readRequest(`req_${agent.id}`, path.join(dir, "file.txt")) },
-        paseo,
-      );
-    }
-
-    expect(respondCalls.map((call) => call.requestId)).toEqual(["req_wt_child"]);
-  });
-
-  it("stores the auto-approve flag on the root parent so a mid-level toggle really applies", async () => {
-    useTempHome();
-    const repo = makeTempDir("chat-ux-repo-");
-    const { paseo, respondCalls } = createMockPaseo();
-    const orchestrator = new ChatUxOrchestrator();
-
-    const root = makeHookAgent("root", null, "claude", repo);
-    const mid = makeHookAgent("mid", "root", "codex", repo);
-    const leaf = makeHookAgent("leaf", "mid", "antigravity", repo);
-    for (const agent of [root, mid, leaf]) {
-      await orchestrator.handleAgentCreateAfter({ agent }, paseo);
-    }
-
-    const rootEvents: ChatUxStreamEvent[] = [];
-    const unsub = orchestrator.subscribeAgent("root", (ev) => {
-      rootEvents.push(ev);
-    });
-
-    expect(await orchestrator.setAutoApprove(paseo, { agentId: "mid", enabled: true })).toEqual({
-      scopedAutoApprove: true,
-    });
-    for (const id of ["root", "mid", "leaf"]) {
-      expect((await orchestrator.buildSnapshot(paseo, id)).scopedAutoApprove, id).toBe(true);
-    }
-    expect(rootEvents[rootEvents.length - 1]?.state.scopedAutoApprove).toBe(true);
-
-    await orchestrator.handlePermissionBefore(
-      {
-        agent: leaf,
-        request: {
-          id: "req_read",
-          provider: "antigravity",
-          name: "read",
-          kind: "tool",
-          detail: { type: "read", filePath: path.join(repo, "src/main.ts") },
-        },
-      },
-      paseo,
-    );
-    expect(respondCalls).toEqual([
-      { agentId: "leaf", requestId: "req_read", response: { behavior: "allow" } },
-    ]);
-
-    await orchestrator.setAutoApprove(paseo, { agentId: "leaf", enabled: false });
-    expect((await orchestrator.buildSnapshot(paseo, "mid")).scopedAutoApprove).toBe(false);
     unsub();
   });
 

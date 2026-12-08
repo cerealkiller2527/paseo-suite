@@ -4,7 +4,6 @@ import {
   chatuxDismissQuestionRpc,
   chatuxRespondPermissionRpc,
   chatuxSaveQuestionDraftRpc,
-  chatuxSetAutoApproveRpc,
   chatuxStopAgentRpc,
   chatuxSubmitQuestionRpc,
 } from "./shared/contracts";
@@ -56,10 +55,6 @@ export default function contribute(server: PluginServerContext) {
     } finally {
       unsubscribe();
     }
-  });
-
-  server.handle(chatuxSetAutoApproveRpc, async (input, { paseo }) => {
-    return orchestrator.setAutoApprove(paseo, input);
   });
 
   server.handle(chatuxRespondPermissionRpc, async (input, { paseo }) => {
