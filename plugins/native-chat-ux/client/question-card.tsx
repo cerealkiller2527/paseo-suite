@@ -103,6 +103,11 @@ export function QuestionCard({
     onSubmit(item.key, draft);
   };
 
+  const handleDismiss = () => {
+    saver.cancel();
+    onDismiss(item.key);
+  };
+
   return (
     <View
       style={[
@@ -207,7 +212,7 @@ export function QuestionCard({
         <Pressable
           accessibilityRole="button"
           disabled={pending}
-          onPress={() => onDismiss(item.key)}
+          onPress={handleDismiss}
           style={({ hovered }: HoverState) => [
             styles.secondaryBtn,
             {

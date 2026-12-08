@@ -183,4 +183,14 @@ describe("question card drafts", () => {
     card.unmount();
     expect(card.onSaveDraft).not.toHaveBeenCalled();
   });
+
+  it("does not save pending text after dismiss", () => {
+    const card = mountCard();
+    card.type("never mind");
+    card.dismiss();
+    card.unmount();
+    vi.advanceTimersByTime(300);
+    expect(card.onDismiss).toHaveBeenCalledWith("agt:req");
+    expect(card.onSaveDraft).not.toHaveBeenCalled();
+  });
 });
