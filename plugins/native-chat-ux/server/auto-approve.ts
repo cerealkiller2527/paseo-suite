@@ -30,6 +30,55 @@ const SAFE_SHELL_PREFIXES = [
   "git log",
 ] as const;
 
+// Editing any of these and then running an auto-approved test or check command
+// would execute arbitrary code, so writes to them always need a human.
+const RUNNER_CONTROL_FILES = new Set([
+  "package.json",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pnpmfile.cjs",
+  "bunfig.toml",
+  ".babelrc",
+  ".swcrc",
+  ".gitattributes",
+  ".gitmodules",
+  "conftest.py",
+  "pytest.ini",
+  "pyproject.toml",
+  "setup.cfg",
+  "setup.py",
+  "tox.ini",
+  "sitecustomize.py",
+  "usercustomize.py",
+  "cargo.toml",
+  "build.rs",
+  "rust-toolchain",
+  "rust-toolchain.toml",
+  "go.mod",
+  "go.work",
+  "go.env",
+]);
+
+const RUNNER_CONTROL_DIRS = new Set([
+  ".git",
+  ".husky",
+  ".github",
+  ".cargo",
+  ".yarn",
+  "node_modules",
+  ".venv",
+  "venv",
+]);
+
+const RUNNER_CONTROL_PATTERNS = [
+  /\.config\.[cm]?[jt]sx?$/,
+  /^vitest\.workspace\./,
+  /^tsconfig.*\.json$/,
+  /^\.babelrc\./,
+  /^\.mocharc/,
+  /\.pth$/,
+];
+
 const SHELL_METACHARS = /[;\n\r\0|&`<>]|\$\(|\$\{/;
 
 function resolveTargetPath(rawPath: string, baseCwd: string): string | null {
@@ -96,10 +145,18 @@ function isSensitiveFilename(name: string): boolean {
   return false;
 }
 
+function isRunnerControlPath(relSegments: readonly string[]): boolean {
+  const lowered = relSegments.map((segment) => segment.toLowerCase());
+  if (lowered.slice(0, -1).some((segment) => RUNNER_CONTROL_DIRS.has(segment))) return true;
+  const name = lowered[lowered.length - 1] ?? "";
+  if (RUNNER_CONTROL_DIRS.has(name) || RUNNER_CONTROL_FILES.has(name)) return true;
+  return RUNNER_CONTROL_PATTERNS.some((pattern) => pattern.test(name));
+}
+
 function isBlockedPath(
   resolvedPath: string,
   roots: readonly string[],
-  forbidGit: boolean,
+  forWrite: boolean,
 ): boolean {
   if (isSensitiveFilename(path.basename(resolvedPath))) {
     return true;
@@ -111,14 +168,13 @@ function isBlockedPath(
       return true;
     }
   }
-  if (!forbidGit) {
+  if (!forWrite) {
     return false;
   }
   for (const root of roots) {
     const rel = path.relative(root, resolvedPath);
     if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
-    const relSegments = rel.split(/[\\/]+/).filter(Boolean);
-    if (relSegments.some((segment) => segment.toLowerCase() === ".git")) {
+    if (isRunnerControlPath(rel.split(/[\\/]+/).filter(Boolean))) {
       return true;
     }
   }
@@ -129,7 +185,7 @@ function evaluatePathTool(
   rawPath: unknown,
   childCwd: string,
   roots: readonly string[],
-  options: { strictChildOnly: boolean; forbidGit: boolean; verb: string },
+  options: { strictChildOnly: boolean; forWrite: boolean; verb: string },
 ): ScopedAutoApproveDecision {
   if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
     return { allow: false, reason: `Missing file path for ${options.verb} request.` };
@@ -141,7 +197,7 @@ function evaluatePathTool(
   if (!isInsideAnyRoot(resolved, roots, options.strictChildOnly)) {
     return { allow: false, reason: `Path escapes allowed workspace roots: ${rawPath}` };
   }
-  if (isBlockedPath(resolved, roots, options.forbidGit)) {
+  if (isBlockedPath(resolved, roots, options.forWrite)) {
     return { allow: false, reason: `Sensitive or protected path blocked: ${rawPath}` };
   }
   return { allow: true, reason: `Allowed scoped ${options.verb} inside workspace roots.` };
@@ -175,7 +231,7 @@ function evaluateSearchTool(
   for (const candidate of candidatePaths) {
     const decision = evaluatePathTool(candidate, childCwd, roots, {
       strictChildOnly: false,
-      forbidGit: false,
+      forWrite: false,
       verb: "search",
     });
     if (!decision.allow) return decision;
@@ -261,7 +317,7 @@ export function evaluateScopedAutoApprove(
     case "read":
       return evaluatePathTool(detail.filePath, childCwd, roots, {
         strictChildOnly: false,
-        forbidGit: false,
+        forWrite: false,
         verb: "read",
       });
     case "search":
@@ -269,13 +325,13 @@ export function evaluateScopedAutoApprove(
     case "edit":
       return evaluatePathTool(detail.filePath, childCwd, roots, {
         strictChildOnly: true,
-        forbidGit: true,
+        forWrite: true,
         verb: "edit",
       });
     case "write":
       return evaluatePathTool(detail.filePath, childCwd, roots, {
         strictChildOnly: true,
-        forbidGit: true,
+        forWrite: true,
         verb: "write",
       });
     case "shell":

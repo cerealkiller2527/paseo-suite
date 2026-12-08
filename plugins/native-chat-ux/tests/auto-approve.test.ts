@@ -158,6 +158,60 @@ describe("evaluateScopedAutoApprove", () => {
     }
   });
 
+  it("blocks edits to files that control how test and check commands run", () => {
+    const runnerFiles = [
+      "package.json",
+      "packages/app/package.json",
+      ".npmrc",
+      ".yarnrc.yml",
+      ".pnpmfile.cjs",
+      "vitest.config.ts",
+      "vite.config.mjs",
+      "vitest.workspace.ts",
+      "jest.config.js",
+      "tsconfig.json",
+      "tsconfig.build.json",
+      ".babelrc",
+      "conftest.py",
+      "tests/conftest.py",
+      "pytest.ini",
+      "pyproject.toml",
+      "setup.cfg",
+      "setup.py",
+      "tox.ini",
+      "sitecustomize.py",
+      "Cargo.toml",
+      "build.rs",
+      ".cargo/config.toml",
+      "go.mod",
+      "go.work",
+      ".husky/pre-commit",
+      ".github/workflows/ci.yml",
+      "node_modules/.bin/vitest",
+      ".gitattributes",
+    ];
+
+    for (const filePath of runnerFiles) {
+      for (const type of ["edit", "write"] as const) {
+        const res = evaluateScopedAutoApprove({
+          request: makeToolRequest({ type, filePath }),
+          childCwd: WORKTREE_ROOT,
+          allowedRoots: ALLOWED_ROOTS,
+        });
+        expect(res.allow, `expected ${type} to be blocked: ${filePath}`).toBe(false);
+      }
+    }
+
+    // Reading them stays fine.
+    expect(
+      evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "read", filePath: "package.json" }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow,
+    ).toBe(true);
+  });
+
   it("allows only safe test, lint, and read-only git commands without shell metacharacters", () => {
     const safeCommands = [
       "npm test",
