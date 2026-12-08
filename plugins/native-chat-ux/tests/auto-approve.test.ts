@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
+import { afterEach, describe, expect, it } from "vitest";
 import { evaluateScopedAutoApprove } from "../server/auto-approve";
 
 type PermissionRequest = PluginHookPayload<"agent.permission.before">["request"];
@@ -23,6 +24,12 @@ function makeToolRequest(
     ...overrides,
   };
 }
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 describe("evaluateScopedAutoApprove", () => {
   it("allows reads and searches strictly inside allowed workspace roots", () => {
@@ -283,6 +290,45 @@ describe("evaluateScopedAutoApprove", () => {
         allowedRoots: ALLOWED_ROOTS,
       }).allow,
     ).toBe(false);
+  });
+
+  it("follows symlinks before checking containment", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "chat-ux-symlink-"));
+    tempDirs.push(base);
+    const repo = path.join(base, "repo");
+    const outside = path.join(base, "outside");
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "secret.txt"), "x");
+    fs.mkdirSync(path.join(repo, "config"));
+    fs.writeFileSync(path.join(repo, "config", ".env"), "x");
+    fs.symlinkSync(outside, path.join(repo, "link"));
+    fs.symlinkSync(path.join(outside, "secret.txt"), path.join(repo, "notes.md"));
+    fs.symlinkSync(path.join(outside, "missing.ts"), path.join(repo, "dangling.ts"));
+    fs.symlinkSync(path.join(repo, "config", ".env"), path.join(repo, "readme.txt"));
+    fs.symlinkSync(repo, path.join(base, "repo-alias"));
+
+    function check(type: "read" | "write" | "edit", filePath: string, root = repo): boolean {
+      return evaluateScopedAutoApprove({
+        request: makeToolRequest({ type, filePath }),
+        childCwd: root,
+        allowedRoots: [root],
+      }).allow;
+    }
+
+    expect(check("read", "link/secret.txt")).toBe(false);
+    expect(check("read", "notes.md")).toBe(false);
+    expect(check("write", "link/new.ts")).toBe(false);
+    expect(check("write", "link/deeper/new.ts")).toBe(false);
+    expect(check("edit", "notes.md")).toBe(false);
+    expect(check("write", "dangling.ts")).toBe(false);
+    expect(check("write", "src/../link/x.ts")).toBe(false);
+
+    expect(check("read", "readme.txt")).toBe(false);
+    expect(check("write", "src/new.ts")).toBe(true);
+    expect(check("write", "src/nested/new.ts")).toBe(true);
+    // A root reached through a symlink still matches its real path.
+    expect(check("write", path.join(repo, "src/new.ts"), path.join(base, "repo-alias"))).toBe(true);
   });
 
   it("ignores filesystem-root and home-directory roots", () => {

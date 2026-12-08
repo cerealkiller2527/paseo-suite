@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
@@ -82,37 +83,71 @@ const RUNNER_CONTROL_PATTERNS = [
 
 const SHELL_METACHARS = /[;\n\r\0|&`<>]|\$\(|\$\{/;
 
-function resolveTargetPath(rawPath: string, baseCwd: string): string | null {
+// Realpath the deepest existing ancestor so a symlinked directory cannot
+// smuggle a not-yet-created file out of the workspace.
+function realpathOrParent(target: string): string | null {
+  try {
+    return fs.realpathSync.native(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+  }
+  try {
+    fs.lstatSync(target);
+    // The entry exists but cannot be resolved: a dangling symlink.
+    return null;
+  } catch {
+    const parent = path.dirname(target);
+    if (parent === target) return null;
+    const realParent = realpathOrParent(parent);
+    return realParent ? path.join(realParent, path.basename(target)) : null;
+  }
+}
+
+interface ResolvedPath {
+  lexical: string;
+  real: string;
+}
+
+function resolveTargetPath(rawPath: string, baseCwd: string): ResolvedPath | null {
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.includes("\0")) {
     return null;
   }
-  if (path.isAbsolute(trimmed)) {
-    return path.resolve(trimmed);
-  }
-  if (!baseCwd || !path.isAbsolute(baseCwd)) {
+  // The OS resolves ".." after following symlinks, path.resolve does not.
+  if (trimmed.split(/[\\/]+/).includes("..")) {
     return null;
   }
-  return path.resolve(baseCwd, trimmed);
+  if (!path.isAbsolute(trimmed) && (!baseCwd || !path.isAbsolute(baseCwd))) {
+    return null;
+  }
+  const lexical = path.resolve(baseCwd, trimmed);
+  const real = realpathOrParent(lexical);
+  return real ? { lexical, real } : null;
+}
+
+function isBroadRoot(resolved: string): boolean {
+  const home = path.resolve(os.homedir());
+  return (
+    resolved === path.parse(resolved).root ||
+    resolved === home ||
+    resolved === realpathOrParent(home)
+  );
 }
 
 function normalizeRoots(allowedRoots: readonly string[]): string[] {
   const out: string[] = [];
-  const seen = new Set<string>();
   for (const root of allowedRoots) {
     const trimmed = root.trim();
     if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) {
       continue;
     }
-    const resolved = path.resolve(trimmed);
+    const lexical = path.resolve(trimmed);
+    const real = realpathOrParent(lexical);
     // A whole filesystem or home directory is never a workspace.
-    if (resolved === path.parse(resolved).root || resolved === path.resolve(os.homedir())) {
+    if (!real || isBroadRoot(lexical) || isBroadRoot(real)) {
       continue;
     }
-    if (!seen.has(resolved)) {
-      seen.add(resolved);
-      out.push(resolved);
-    }
+    if (!out.includes(real)) out.push(real);
   }
   return out;
 }
@@ -199,10 +234,13 @@ function evaluatePathTool(
   if (!resolved) {
     return { allow: false, reason: `Unable to resolve path for ${options.verb}.` };
   }
-  if (!isInsideAnyRoot(resolved, roots, options.strictChildOnly)) {
+  if (!isInsideAnyRoot(resolved.real, roots, options.strictChildOnly)) {
     return { allow: false, reason: `Path escapes allowed workspace roots: ${rawPath}` };
   }
-  if (isBlockedPath(resolved, roots, options.forWrite)) {
+  if (
+    isBlockedPath(resolved.real, roots, options.forWrite) ||
+    isBlockedPath(resolved.lexical, [], false)
+  ) {
     return { allow: false, reason: `Sensitive or protected path blocked: ${rawPath}` };
   }
   return { allow: true, reason: `Allowed scoped ${options.verb} inside workspace roots.` };
@@ -243,7 +281,7 @@ function evaluateSearchTool(
   }
 
   const resolvedCwd = resolveTargetPath(childCwd, childCwd);
-  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd, roots, false)) {
+  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd.real, roots, false)) {
     return { allow: false, reason: "Search working directory is outside allowed roots." };
   }
 
@@ -269,7 +307,7 @@ function evaluateShellTool(
 ): ScopedAutoApproveDecision {
   const effectiveCwd = detail.cwd ?? childCwd;
   const resolvedCwd = resolveTargetPath(effectiveCwd, childCwd);
-  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd, roots, false)) {
+  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd.real, roots, false)) {
     return { allow: false, reason: "Shell working directory is outside allowed workspace roots." };
   }
 
