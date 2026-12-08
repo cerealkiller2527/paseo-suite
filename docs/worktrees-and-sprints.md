@@ -27,7 +27,7 @@ Every story gets its own worktree:
    ```bash
    ./scripts/qa-restore.sh <plugin-id>
    ```
-7. After approval, merge (rebase or squash), delete the branch, pull `main`, run `qa-restore.sh`, and archive the worktree.
+7. After approval, squash merge, delete the branch, pull `main`, run `qa-restore.sh`, and archive the worktree.
 
 ## Milestones
 
