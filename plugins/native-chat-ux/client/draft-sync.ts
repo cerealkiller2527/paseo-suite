@@ -25,23 +25,40 @@ export function createDebouncedSave() {
   return { schedule, flush, cancel };
 }
 
-function sameEntries(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]))
-  );
+function sortedEntries(record: Record<string, unknown>) {
+  return Object.keys(record)
+    .toSorted()
+    .map((key) => [key, record[key]]);
 }
 
-// Snapshots can lag behind typing, so local edits win until the server has them.
-export function unsavedDraft(
-  local: QuestionDraft | null,
-  server: QuestionDraft,
-): QuestionDraft | null {
-  if (!local) return null;
-  const saved =
-    local.activeIndex === server.activeIndex &&
-    sameEntries(local.selectedLabels, server.selectedLabels) &&
-    sameEntries(local.customText, server.customText);
-  return saved ? null : local;
+function fingerprint(draft: QuestionDraft): string {
+  return JSON.stringify([
+    draft.activeIndex,
+    sortedEntries(draft.selectedLabels),
+    sortedEntries(draft.customText),
+  ]);
+}
+
+export interface DraftSync {
+  draft: QuestionDraft;
+  seen: string;
+  sent: readonly string[];
+  takeovers: number;
+}
+
+export function createDraftSync(server: QuestionDraft): DraftSync {
+  return { draft: server, seen: fingerprint(server), sent: [], takeovers: 0 };
+}
+
+export function editDraft(sync: DraftSync, draft: QuestionDraft): DraftSync {
+  return { ...sync, draft, sent: [...sync.sent, fingerprint(draft)] };
+}
+
+// Echoes of our own saves can lag behind typing. Anything else came from somewhere else and wins.
+export function receiveDraft(sync: DraftSync, server: QuestionDraft): DraftSync {
+  const seen = fingerprint(server);
+  if (seen === sync.seen) return sync;
+  const echo = sync.sent.indexOf(seen);
+  if (echo >= 0) return { ...sync, seen, sent: sync.sent.slice(echo + 1) };
+  return { draft: server, seen, sent: [], takeovers: sync.takeovers + 1 };
 }

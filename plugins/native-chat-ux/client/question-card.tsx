@@ -13,7 +13,7 @@ import {
   type QuestionDraft,
   type QuestionItem,
 } from "../shared/questions";
-import { createDebouncedSave, unsavedDraft } from "./draft-sync";
+import { createDebouncedSave, createDraftSync, editDraft, receiveDraft } from "./draft-sync";
 import { buildStepEntries, QuestionOptionsEditor, QuestionStepTabs } from "./question-options";
 import { raised, tint } from "./theme";
 
@@ -54,14 +54,17 @@ export function QuestionCard({
   onOpenAgent,
 }: QuestionCardProps) {
   const { colors } = theme;
-  const [localDraft, setLocalDraft] = useState<QuestionDraft | null>(null);
+  const [sync, setSync] = useState(() => createDraftSync(item.draft));
   const [saver] = useState(createDebouncedSave);
 
   useEffect(() => saver.flush, [saver]);
+  useEffect(() => {
+    if (sync.takeovers > 0) saver.cancel();
+  }, [saver, sync.takeovers]);
 
-  const unsaved = unsavedDraft(localDraft, item.draft);
-  if (unsaved !== localDraft) setLocalDraft(unsaved);
-  const draft = unsaved ?? item.draft;
+  const received = receiveDraft(sync, item.draft);
+  if (received !== sync) setSync(received);
+  const { draft } = received;
   const questionCount = item.questions.length;
   const safeIndex = Math.min(Math.max(0, draft.activeIndex), Math.max(0, questionCount - 1));
   const activeQuestion = item.questions[safeIndex];
@@ -76,7 +79,7 @@ export function QuestionCard({
   const dismissLabel = resolveDismissText(item, activeQuestion);
 
   const commitDraft = (nextDraft: QuestionDraft, debounceMs = 0) => {
-    setLocalDraft(nextDraft);
+    setSync((current) => editDraft(current, nextDraft));
     if (debounceMs > 0) {
       saver.schedule(() => onSaveDraft(item.key, nextDraft), debounceMs);
       return;
