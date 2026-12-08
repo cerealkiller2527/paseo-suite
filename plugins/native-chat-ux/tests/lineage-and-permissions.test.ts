@@ -7,6 +7,7 @@ import { LineageRegistry } from "../server/lineage";
 import { ChatUxOrchestrator } from "../server/orchestrator";
 import { flushPersistedWrites } from "../server/persist";
 import type { ChatUxStreamEvent } from "../shared/contracts";
+import { PROJECT_CODE_COMMANDS } from "./project-code-commands";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -320,6 +321,38 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
 
     expect(respondCalls).toEqual([]);
     expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(3);
+  });
+
+  it("bubbles every command that runs project code even with auto-approve on", async () => {
+    useTempHome();
+    const { paseo, respondCalls } = createMockPaseo();
+    const orchestrator = new ChatUxOrchestrator();
+
+    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
+    const child = makeHookAgent("child", "root", "codex", "/tmp/repo/pkg");
+    await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
+    await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
+    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
+
+    for (const [index, command] of PROJECT_CODE_COMMANDS.entries()) {
+      await orchestrator.handlePermissionBefore(
+        {
+          agent: child,
+          request: {
+            id: `req_${index}`,
+            provider: "codex",
+            name: "bash",
+            kind: "tool",
+            detail: { type: "shell", command },
+          },
+        },
+        paseo,
+      );
+    }
+
+    expect(respondCalls).toEqual([]);
+    const bubbled = (await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions;
+    expect(bubbled.map((item) => item.summary)).toEqual([...PROJECT_CODE_COMMANDS]);
   });
 
   it("stores the auto-approve flag on the root parent so a mid-level toggle really applies", async () => {

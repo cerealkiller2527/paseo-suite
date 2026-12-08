@@ -4,7 +4,7 @@ Native Chat UX improves single-chat supervision in Paseo by showing subagents, c
 
 - **Subagent Strip:** View descendant Paseo agents across providers and worktrees with status indicators, one-click Open, and Stop controls, plus recent in-session `sub_agent` tool calls.
 - **Bubbled Child Approvals:** Surface pending non-question permission requests from child and grandchild agents inside the parent panel and composer pill so you can allow or deny without switching tabs.
-- **Scoped Auto-Approve:** Optional per-parent toggle that auto-approves child reads, workspace-scoped edits inside allowed roots, and safe test, lint, and read-only Git checks while blocking sensitive files, `.git/` writes, and shell metacharacters.
+- **Scoped Auto-Approve:** Optional per-parent toggle that auto-approves child reads, workspace-scoped edits inside allowed roots, and read-only Git commands. Anything that runs project code (tests, npm scripts, `npx`, `pytest`, `go test`, `cargo test`) still goes to the parent for approval, as do edits to sensitive files, `.git/`, and files like `package.json` or test configs that control how commands run.
 - **Persistent Question Tray:** Preserves live `question` prompts and partial selections if you reply in chat, switch tabs, or reload. Deferred prompts can be completed and sent back as a structured Markdown message.
 
 ## Commands and surfaces

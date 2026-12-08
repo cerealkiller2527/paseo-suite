@@ -23,49 +23,10 @@ interface ShellRule {
   positionals?: boolean;
 }
 
-const NPM_SCRIPT_FLAGS = ["--", "--run", "--silent"];
-
-// Allowlist, not blocklist: git accepts abbreviated long options (--outp=) and
-// go/cargo/pytest all have flags that run arbitrary programs.
+// Only read-only git. Test runners, npm scripts, and npx all execute project
+// code an agent may have just edited, so they always need a human. Flags are
+// an allowlist because git accepts abbreviated long options (--outp=).
 const SAFE_SHELL_RULES: readonly ShellRule[] = [
-  { prefix: "npm test", flags: NPM_SCRIPT_FLAGS },
-  { prefix: "npm run test", flags: NPM_SCRIPT_FLAGS },
-  { prefix: "npm run check", flags: NPM_SCRIPT_FLAGS },
-  { prefix: "npm run lint", flags: NPM_SCRIPT_FLAGS },
-  { prefix: "npm run typecheck", flags: NPM_SCRIPT_FLAGS },
-  { prefix: "npx vitest", flags: ["--run", "--silent"], positionals: true },
-  { prefix: "npx tsc --noEmit" },
-  {
-    prefix: "pytest",
-    flags: ["-q", "-v", "-vv", "-x", "-s", "-k", "--lf", "--ff"],
-    flagPatterns: [/^--tb=(?:auto|long|short|line|native|no)$/],
-    positionals: true,
-  },
-  {
-    prefix: "cargo test",
-    flags: [
-      "--",
-      "-q",
-      "--quiet",
-      "--lib",
-      "--bins",
-      "--tests",
-      "--doc",
-      "--workspace",
-      "--all-targets",
-      "--release",
-      "--no-fail-fast",
-      "--nocapture",
-    ],
-    flagPatterns: [/^--test-threads=\d+$/],
-    positionals: true,
-  },
-  {
-    prefix: "go test",
-    flags: ["-v", "-race", "-short", "-cover", "-failfast"],
-    flagPatterns: [/^-count=\d+$/, /^-run=[\w.^$]+$/, /^-timeout=\d+[smh]$/],
-    positionals: true,
-  },
   {
     prefix: "git status",
     flags: ["--", "-s", "--short", "-b", "--branch", "-sb", "--porcelain"],
@@ -124,8 +85,8 @@ function isAllowedShellToken(token: string, rule: ShellRule): boolean {
   );
 }
 
-// Editing any of these and then running an auto-approved test or check command
-// would execute arbitrary code, so writes to them always need a human.
+// These decide what runs when someone later runs tests, hooks, or CI, so
+// writes to them always need a human.
 const RUNNER_CONTROL_FILES = new Set([
   "package.json",
   ".yarnrc",
@@ -412,7 +373,7 @@ function evaluateShellTool(
     (candidate) => normalized === candidate.prefix || normalized.startsWith(`${candidate.prefix} `),
   );
   if (!rule) {
-    return { allow: false, reason: "Command is not in the safe test/check allowlist." };
+    return { allow: false, reason: "Only read-only git commands are auto-approved." };
   }
 
   const args = normalized.slice(rule.prefix.length).split(" ").filter(Boolean);
