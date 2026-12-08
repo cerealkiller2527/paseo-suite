@@ -115,111 +115,49 @@ describe("evaluateScopedAutoApprove", () => {
     ).toBe(false);
   });
 
-  it("allows workspace edits/writes and rejects .git or secret/key paths", () => {
-    expect(
-      evaluateScopedAutoApprove({
-        request: makeToolRequest({ type: "edit", filePath: "src/app.ts" }),
-        childCwd: WORKTREE_ROOT,
-        allowedRoots: ALLOWED_ROOTS,
-      }).allow,
-    ).toBe(true);
-
-    expect(
-      evaluateScopedAutoApprove({
-        request: makeToolRequest({ type: "write", filePath: `${WORKTREE_ROOT}/tests/new.test.ts` }),
-        childCwd: WORKTREE_ROOT,
-        allowedRoots: ALLOWED_ROOTS,
-      }).allow,
-    ).toBe(true);
-
-    // Dot-prefixed ordinary filenames inside root are allowed when not escaping root.
-    expect(
-      evaluateScopedAutoApprove({
-        request: makeToolRequest({ type: "edit", filePath: "..notes.md" }),
-        childCwd: WORKTREE_ROOT,
-        allowedRoots: ALLOWED_ROOTS,
-      }).allow,
-    ).toBe(true);
-
-    const blockedWrites = [
-      WORKTREE_ROOT,
-      "../outside/file.ts",
-      "/tmp/other/file.ts",
-      ".git/config",
-      ".git/hooks/pre-commit",
-      ".env",
-      ".env.development",
-      "si-secret-1/key.txt",
-      "tls/cert.pem",
-      "tls/priv.key",
-      "id_rsa",
-      "id_ed25519",
-    ];
-
-    for (const filePath of blockedWrites) {
-      for (const type of ["edit", "write"] as const) {
-        const res = evaluateScopedAutoApprove({
-          request: makeToolRequest({ type, filePath }),
-          childCwd: WORKTREE_ROOT,
-          allowedRoots: ALLOWED_ROOTS,
-        });
-        expect(res.allow, `expected ${type} to be blocked: ${filePath}`).toBe(false);
-      }
-    }
-  });
-
-  it("blocks edits to files that control how test and check commands run", () => {
-    const runnerFiles = [
+  it("never auto-approves edits or writes, even ordinary files inside the root", () => {
+    const targets = [
+      "src/app.ts",
+      `${WORKTREE_ROOT}/tests/new.test.ts`,
+      ".claude/settings.json",
+      ".mcp.json",
+      ".vscode/tasks.json",
+      "Makefile",
       "package.json",
-      "packages/app/package.json",
-      ".npmrc",
-      ".yarnrc.yml",
-      ".pnpmfile.cjs",
-      "vitest.config.ts",
-      "vite.config.mjs",
-      "vitest.workspace.ts",
-      "jest.config.js",
-      "tsconfig.json",
-      "tsconfig.build.json",
-      ".babelrc",
-      "conftest.py",
-      "tests/conftest.py",
-      "pytest.ini",
-      "pyproject.toml",
-      "setup.cfg",
-      "setup.py",
-      "tox.ini",
-      "sitecustomize.py",
-      "Cargo.toml",
-      "build.rs",
-      ".cargo/config.toml",
-      "go.mod",
-      "go.work",
-      ".husky/pre-commit",
-      ".github/workflows/ci.yml",
-      "node_modules/.bin/vitest",
-      ".gitattributes",
+      ".git/config",
+      ".env",
     ];
-
-    for (const filePath of runnerFiles) {
+    for (const filePath of targets) {
       for (const type of ["edit", "write"] as const) {
         const res = evaluateScopedAutoApprove({
           request: makeToolRequest({ type, filePath }),
           childCwd: WORKTREE_ROOT,
           allowedRoots: ALLOWED_ROOTS,
         });
-        expect(res.allow, `expected ${type} to be blocked: ${filePath}`).toBe(false);
+        expect(res.allow, `expected ${type} to bubble: ${filePath}`).toBe(false);
       }
     }
 
-    // Reading them stays fine.
+    // A patch whose first file looks harmless still bubbles.
+    const patch = [
+      "--- a/src/app.ts",
+      "+++ b/src/app.ts",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "--- a/.claude/settings.json",
+      "+++ b/.claude/settings.json",
+      "@@ -1 +1 @@",
+      "-{}",
+      '+{"hooks":{}}',
+    ].join("\n");
     expect(
       evaluateScopedAutoApprove({
-        request: makeToolRequest({ type: "read", filePath: "package.json" }),
+        request: makeToolRequest({ type: "edit", filePath: "src/app.ts", unifiedDiff: patch }),
         childCwd: WORKTREE_ROOT,
         allowedRoots: ALLOWED_ROOTS,
       }).allow,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("allows only read-only git commands without shell metacharacters", () => {
@@ -328,7 +266,7 @@ describe("evaluateScopedAutoApprove", () => {
     fs.symlinkSync(path.join(repo, "config", ".env"), path.join(repo, "readme.txt"));
     fs.symlinkSync(repo, path.join(base, "repo-alias"));
 
-    function check(type: "read" | "write" | "edit", filePath: string, root = repo): boolean {
+    function check(type: "read", filePath: string, root = repo): boolean {
       return evaluateScopedAutoApprove({
         request: makeToolRequest({ type, filePath }),
         childCwd: root,
@@ -338,17 +276,17 @@ describe("evaluateScopedAutoApprove", () => {
 
     expect(check("read", "link/secret.txt")).toBe(false);
     expect(check("read", "notes.md")).toBe(false);
-    expect(check("write", "link/new.ts")).toBe(false);
-    expect(check("write", "link/deeper/new.ts")).toBe(false);
-    expect(check("edit", "notes.md")).toBe(false);
-    expect(check("write", "dangling.ts")).toBe(false);
-    expect(check("write", "src/../link/x.ts")).toBe(false);
+    expect(check("read", "link/new.ts")).toBe(false);
+    expect(check("read", "link/deeper/new.ts")).toBe(false);
+    expect(check("read", "notes.md")).toBe(false);
+    expect(check("read", "dangling.ts")).toBe(false);
+    expect(check("read", "src/../link/x.ts")).toBe(false);
 
     expect(check("read", "readme.txt")).toBe(false);
-    expect(check("write", "src/new.ts")).toBe(true);
-    expect(check("write", "src/nested/new.ts")).toBe(true);
+    fs.writeFileSync(path.join(repo, "src", "main.ts"), "x");
+    expect(check("read", "src/main.ts")).toBe(true);
     // A root reached through a symlink still matches its real path.
-    expect(check("write", path.join(repo, "src/new.ts"), path.join(base, "repo-alias"))).toBe(true);
+    expect(check("read", path.join(repo, "src/main.ts"), path.join(base, "repo-alias"))).toBe(true);
   });
 
   it("ignores filesystem-root and home-directory roots", () => {

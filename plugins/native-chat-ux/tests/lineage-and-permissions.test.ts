@@ -227,16 +227,16 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
 
     await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
 
-    // Safe edit inside allowed root is auto-approved without bubbling.
+    // Safe read inside allowed root is auto-approved without bubbling.
     await orchestrator.handlePermissionBefore(
       {
         agent: grandchild,
         request: {
-          id: "req_safe_edit",
+          id: "req_safe_read",
           provider: "antigravity",
-          name: "edit",
+          name: "read",
           kind: "tool",
-          detail: { type: "edit", filePath: "/tmp/repo/src/main.ts" },
+          detail: { type: "read", filePath: "/tmp/repo/src/main.ts" },
         },
       },
       paseo,
@@ -244,7 +244,7 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
     expect(respondCalls).toEqual([
       {
         agentId: "grandchild",
-        requestId: "req_safe_edit",
+        requestId: "req_safe_read",
         response: { behavior: "allow" },
       },
     ]);

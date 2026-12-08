@@ -85,55 +85,6 @@ function isAllowedShellToken(token: string, rule: ShellRule): boolean {
   );
 }
 
-// These decide what runs when someone later runs tests, hooks, or CI, so
-// writes to them always need a human.
-const RUNNER_CONTROL_FILES = new Set([
-  "package.json",
-  ".yarnrc",
-  ".yarnrc.yml",
-  ".pnpmfile.cjs",
-  "bunfig.toml",
-  ".babelrc",
-  ".swcrc",
-  ".gitattributes",
-  ".gitmodules",
-  "conftest.py",
-  "pytest.ini",
-  "pyproject.toml",
-  "setup.cfg",
-  "setup.py",
-  "tox.ini",
-  "sitecustomize.py",
-  "usercustomize.py",
-  "cargo.toml",
-  "build.rs",
-  "rust-toolchain",
-  "rust-toolchain.toml",
-  "go.mod",
-  "go.work",
-  "go.env",
-]);
-
-const RUNNER_CONTROL_DIRS = new Set([
-  ".git",
-  ".husky",
-  ".github",
-  ".cargo",
-  ".yarn",
-  "node_modules",
-  ".venv",
-  "venv",
-]);
-
-const RUNNER_CONTROL_PATTERNS = [
-  /\.config\.[cm]?[jt]sx?$/,
-  /^vitest\.workspace\./,
-  /^tsconfig.*\.json$/,
-  /^\.babelrc\./,
-  /^\.mocharc/,
-  /\.pth$/,
-];
-
 const SHELL_METACHARS = /[;\n\r\0|&`<>]|\$\(|\$\{/;
 
 // Realpath the deepest existing ancestor so a symlinked directory cannot
@@ -205,22 +156,15 @@ function normalizeRoots(allowedRoots: readonly string[]): string[] {
   return out;
 }
 
-function isInsideAnyRoot(
-  resolvedPath: string,
-  roots: readonly string[],
-  strictChildOnly: boolean,
-): boolean {
+function isInsideAnyRoot(resolvedPath: string, roots: readonly string[]): boolean {
   for (const root of roots) {
     const rel = path.relative(root, resolvedPath);
-    if (rel === "") {
-      if (!strictChildOnly) return true;
-      continue;
-    }
     if (
-      rel !== ".." &&
-      !rel.startsWith(`..${path.sep}`) &&
-      !rel.startsWith("../") &&
-      !path.isAbsolute(rel)
+      rel === "" ||
+      (rel !== ".." &&
+        !rel.startsWith(`..${path.sep}`) &&
+        !rel.startsWith("../") &&
+        !path.isAbsolute(rel))
     ) {
       return true;
     }
@@ -238,15 +182,7 @@ function isSensitiveFilename(name: string): boolean {
   return false;
 }
 
-function isRunnerControlPath(relSegments: readonly string[]): boolean {
-  const lowered = relSegments.map((segment) => segment.toLowerCase());
-  if (lowered.slice(0, -1).some((segment) => RUNNER_CONTROL_DIRS.has(segment))) return true;
-  const name = lowered[lowered.length - 1] ?? "";
-  if (RUNNER_CONTROL_DIRS.has(name) || RUNNER_CONTROL_FILES.has(name)) return true;
-  return RUNNER_CONTROL_PATTERNS.some((pattern) => pattern.test(name));
-}
-
-function isBlockedPath(resolvedPath: string, roots: readonly string[], forWrite: boolean): boolean {
+function isBlockedPath(resolvedPath: string): boolean {
   if (isSensitiveFilename(path.basename(resolvedPath))) {
     return true;
   }
@@ -257,16 +193,6 @@ function isBlockedPath(resolvedPath: string, roots: readonly string[], forWrite:
       return true;
     }
   }
-  if (!forWrite) {
-    return false;
-  }
-  for (const root of roots) {
-    const rel = path.relative(root, resolvedPath);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
-    if (isRunnerControlPath(rel.split(/[\\/]+/).filter(Boolean))) {
-      return true;
-    }
-  }
   return false;
 }
 
@@ -274,25 +200,22 @@ function evaluatePathTool(
   rawPath: unknown,
   childCwd: string,
   roots: readonly string[],
-  options: { strictChildOnly: boolean; forWrite: boolean; verb: string },
+  verb: string,
 ): ScopedAutoApproveDecision {
   if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
-    return { allow: false, reason: `Missing file path for ${options.verb} request.` };
+    return { allow: false, reason: `Missing file path for ${verb} request.` };
   }
   const resolved = resolveTargetPath(rawPath, childCwd);
   if (!resolved) {
-    return { allow: false, reason: `Unable to resolve path for ${options.verb}.` };
+    return { allow: false, reason: `Unable to resolve path for ${verb}.` };
   }
-  if (!isInsideAnyRoot(resolved.real, roots, options.strictChildOnly)) {
+  if (!isInsideAnyRoot(resolved.real, roots)) {
     return { allow: false, reason: `Path escapes allowed workspace roots: ${rawPath}` };
   }
-  if (
-    isBlockedPath(resolved.real, roots, options.forWrite) ||
-    isBlockedPath(resolved.lexical, [], false)
-  ) {
+  if (isBlockedPath(resolved.real) || isBlockedPath(resolved.lexical)) {
     return { allow: false, reason: `Sensitive or protected path blocked: ${rawPath}` };
   }
-  return { allow: true, reason: `Allowed scoped ${options.verb} inside workspace roots.` };
+  return { allow: true, reason: `Allowed scoped ${verb} inside workspace roots.` };
 }
 
 function evaluateSearchTool(
@@ -321,16 +244,12 @@ function evaluateSearchTool(
   }
 
   for (const candidate of candidatePaths) {
-    const decision = evaluatePathTool(candidate, childCwd, roots, {
-      strictChildOnly: false,
-      forWrite: false,
-      verb: "search",
-    });
+    const decision = evaluatePathTool(candidate, childCwd, roots, "search");
     if (!decision.allow) return decision;
   }
 
   const resolvedCwd = resolveTargetPath(childCwd, childCwd);
-  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd.real, roots, false)) {
+  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd.real, roots)) {
     return { allow: false, reason: "Search working directory is outside allowed roots." };
   }
 
@@ -356,7 +275,7 @@ function evaluateShellTool(
 ): ScopedAutoApproveDecision {
   const effectiveCwd = detail.cwd ?? childCwd;
   const resolvedCwd = resolveTargetPath(effectiveCwd, childCwd);
-  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd.real, roots, false)) {
+  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd.real, roots)) {
     return { allow: false, reason: "Shell working directory is outside allowed workspace roots." };
   }
 
@@ -407,27 +326,12 @@ export function evaluateScopedAutoApprove(
   const detail = request.detail;
   switch (detail.type) {
     case "read":
-      return evaluatePathTool(detail.filePath, childCwd, roots, {
-        strictChildOnly: false,
-        forWrite: false,
-        verb: "read",
-      });
+      return evaluatePathTool(detail.filePath, childCwd, roots, "read");
     case "search":
       return evaluateSearchTool(detail, childCwd, roots);
-    case "edit":
-      return evaluatePathTool(detail.filePath, childCwd, roots, {
-        strictChildOnly: true,
-        forWrite: true,
-        verb: "edit",
-      });
-    case "write":
-      return evaluatePathTool(detail.filePath, childCwd, roots, {
-        strictChildOnly: true,
-        forWrite: true,
-        verb: "write",
-      });
     case "shell":
       return evaluateShellTool(detail, childCwd, roots);
+    // Edits and writes always bubble: every "safe file" list we tried leaked.
     default:
       return {
         allow: false,
