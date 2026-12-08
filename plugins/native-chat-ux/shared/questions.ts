@@ -38,13 +38,26 @@ export function createEmptyQuestionDraft(): QuestionDraft {
   };
 }
 
+export function getQuestionDraftKeys(questions: readonly QuestionItem[]): string[] {
+  const used = new Set<string>();
+  return questions.map((q) => {
+    const base = q.id?.trim() || q.header;
+    let key = base;
+    for (let n = 2; used.has(key); n += 1) key = `${base}#${n}`;
+    used.add(key);
+    return key;
+  });
+}
+
 export function applyOptionToggleToDraft(
   draft: QuestionDraft,
-  question: QuestionItem,
+  questions: readonly QuestionItem[],
+  index: number,
   label: string,
 ): QuestionDraft {
-  const qKey = getQuestionDraftKey(question);
-  if (question.multiSelect) {
+  const qKey = getQuestionDraftKeys(questions)[index];
+  if (qKey === undefined) return draft;
+  if (questions[index]?.multiSelect) {
     const current = draft.selectedLabels[qKey] ?? [];
     const nextSelected = current.includes(label)
       ? current.filter((entry) => entry !== label)
@@ -64,12 +77,14 @@ export function applyOptionToggleToDraft(
 
 export function applyCustomTextToDraft(
   draft: QuestionDraft,
-  question: QuestionItem,
+  questions: readonly QuestionItem[],
+  index: number,
   text: string,
 ): QuestionDraft {
-  const qKey = getQuestionDraftKey(question);
+  const qKey = getQuestionDraftKeys(questions)[index];
+  if (qKey === undefined) return draft;
   const nextSelected = { ...draft.selectedLabels };
-  if (!question.multiSelect && text.trim().length > 0) {
+  if (!questions[index]?.multiSelect && text.trim().length > 0) {
     nextSelected[qKey] = [];
   }
   return {
@@ -79,46 +94,31 @@ export function applyCustomTextToDraft(
   };
 }
 
-export function getQuestionDraftKey(question: QuestionItem): string {
-  return question.id && question.id.trim().length > 0 ? question.id.trim() : question.header;
+function readDraftValue<T>(
+  record: Record<string, T>,
+  questions: readonly QuestionItem[],
+  index: number,
+): T | undefined {
+  const keys = getQuestionDraftKeys(questions);
+  const qKey = keys[index];
+  if (qKey !== undefined && Object.hasOwn(record, qKey)) return record[qKey];
+  return keys.includes(String(index)) ? undefined : record[String(index)];
 }
 
 export function getDraftSelectedLabels(
-  question: QuestionItem,
+  questions: readonly QuestionItem[],
   index: number,
   draft: QuestionDraft,
 ): string[] {
-  const idKey = question.id?.trim();
-  if (idKey && Object.hasOwn(draft.selectedLabels, idKey)) {
-    return draft.selectedLabels[idKey] ?? [];
-  }
-  if (Object.hasOwn(draft.selectedLabels, question.header)) {
-    return draft.selectedLabels[question.header] ?? [];
-  }
-  const indexKey = String(index);
-  if (Object.hasOwn(draft.selectedLabels, indexKey)) {
-    return draft.selectedLabels[indexKey] ?? [];
-  }
-  return [];
+  return readDraftValue(draft.selectedLabels, questions, index) ?? [];
 }
 
 export function getDraftCustomText(
-  question: QuestionItem,
+  questions: readonly QuestionItem[],
   index: number,
   draft: QuestionDraft,
 ): string {
-  const idKey = question.id?.trim();
-  if (idKey && Object.hasOwn(draft.customText, idKey)) {
-    return draft.customText[idKey] ?? "";
-  }
-  if (Object.hasOwn(draft.customText, question.header)) {
-    return draft.customText[question.header] ?? "";
-  }
-  const indexKey = String(index);
-  if (Object.hasOwn(draft.customText, indexKey)) {
-    return draft.customText[indexKey] ?? "";
-  }
-  return "";
+  return readDraftValue(draft.customText, questions, index) ?? "";
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -213,14 +213,51 @@ export function areAllQuestionsAnswered(
   return questions.every((q, index) =>
     isQuestionItemAnswered(
       q,
-      getDraftSelectedLabels(q, index, draft),
-      getDraftCustomText(q, index, draft),
+      getDraftSelectedLabels(questions, index, draft),
+      getDraftCustomText(questions, index, draft),
     ),
   );
 }
 
 export function shouldSubmitEmptyOnDismiss(questions: readonly QuestionItem[]): boolean {
   return questions.length > 0 && questions.every((q) => q.allowEmpty && q.options.length === 0);
+}
+
+function readAnswer(
+  questions: readonly QuestionItem[],
+  index: number,
+  draft: QuestionDraft,
+): string | undefined {
+  const q = questions[index];
+  if (!q) return undefined;
+  const selected = getDraftSelectedLabels(questions, index, draft);
+  const trimmedCustom = getDraftCustomText(questions, index, draft).trim();
+  const empty = q.allowEmpty ? "" : undefined;
+
+  if (q.multiSelect) {
+    const parts = [...selected];
+    if (q.allowOther && trimmedCustom.length > 0) {
+      parts.push(trimmedCustom);
+    }
+    return parts.length > 0 ? parts.join(", ") : empty;
+  }
+
+  if ((q.options.length === 0 || q.allowOther) && trimmedCustom.length > 0) {
+    return trimmedCustom;
+  }
+  return selected[0] ?? empty;
+}
+
+// Paseo looks answers up by header. A repeated header can only be told apart by
+// question text (Claude reads that), and only when the text names nothing else.
+function answerKeyFor(questions: readonly QuestionItem[], index: number): string | undefined {
+  const q = questions[index];
+  if (!q) return undefined;
+  if (questions.findIndex((other) => other.header === q.header) === index) return q.header;
+  const taken = questions.some(
+    (other, i) => i !== index && (other.header === q.question || other.question === q.question),
+  );
+  return taken ? undefined : q.question;
 }
 
 export function buildQuestionAnswers(
@@ -230,31 +267,9 @@ export function buildQuestionAnswers(
   const answers: Record<string, string> = {};
 
   for (let index = 0; index < questions.length; index += 1) {
-    const q = questions[index];
-    if (!q) continue;
-    const selected = getDraftSelectedLabels(q, index, draft);
-    const trimmedCustom = getDraftCustomText(q, index, draft).trim();
-
-    if (q.multiSelect) {
-      const parts = [...selected];
-      if (q.allowOther && trimmedCustom.length > 0) {
-        parts.push(trimmedCustom);
-      }
-      if (parts.length > 0) {
-        answers[q.header] = parts.join(", ");
-      } else if (q.allowEmpty) {
-        answers[q.header] = "";
-      }
-      continue;
-    }
-
-    if ((q.options.length === 0 || q.allowOther) && trimmedCustom.length > 0) {
-      answers[q.header] = trimmedCustom;
-    } else if (selected[0] !== undefined) {
-      answers[q.header] = selected[0];
-    } else if (q.allowEmpty) {
-      answers[q.header] = "";
-    }
+    const key = answerKeyFor(questions, index);
+    const answer = readAnswer(questions, index, draft);
+    if (key !== undefined && answer !== undefined) answers[key] = answer;
   }
 
   return answers;
@@ -265,13 +280,11 @@ export function formatDeferredAnswersMarkdown(
   questions: readonly QuestionItem[],
   draft: QuestionDraft,
 ): string {
-  const answers = buildQuestionAnswers(questions, draft);
   const heading = title.trim() || "Follow-up questions";
   const lines = [`Answers for **${heading}**:`];
 
-  for (const q of questions) {
-    const rawValue = Object.hasOwn(answers, q.header) ? answers[q.header] : "";
-    const display = rawValue && rawValue.trim().length > 0 ? rawValue.trim() : "(skipped)";
+  for (const [index, q] of questions.entries()) {
+    const display = readAnswer(questions, index, draft)?.trim() || "(skipped)";
     const label = q.header === q.question ? `**${q.header}**` : `**${q.header}** (${q.question})`;
     lines.push(`- ${label}: ${display}`);
   }

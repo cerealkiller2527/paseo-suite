@@ -17,6 +17,8 @@ import {
   buildQuestionAnswers,
   createEmptyQuestionDraft,
   formatDeferredAnswersMarkdown,
+  getDraftSelectedLabels,
+  getQuestionDraftKeys,
   isQuestionItemAnswered,
   parseQuestionItems,
   shouldSubmitEmptyOnDismiss,
@@ -67,17 +69,33 @@ function createMockPaseo(overrides: { sendReject?: boolean } = {}) {
     ? vi.fn().mockRejectedValue(new Error("agent offline"))
     : vi.fn().mockResolvedValue(undefined);
 
+  const refreshSpy = vi.fn().mockResolvedValue(null);
+
   const paseo = {
     agents: {
       list: vi.fn().mockResolvedValue({ entries: [] }),
       ref: vi.fn(() => ({
         respondToPermission: respondSpy,
         send: sendSpy,
+        refresh: refreshSpy,
       })),
     },
   } as unknown as PaseoApi;
 
-  return { paseo, respondSpy, sendSpy };
+  return { paseo, respondSpy, sendSpy, refreshSpy };
+}
+
+function questionRequest(agent: PluginHookAgent, id: string) {
+  return {
+    agent,
+    request: {
+      id,
+      provider: "claude",
+      name: "Question",
+      kind: "question" as const,
+      input: { questions: [{ header: "H", question: "Q?", options: [{ label: "Yes" }] }] },
+    },
+  };
 }
 
 describe("question parsing and answer builders", () => {
@@ -189,19 +207,82 @@ describe("question parsing and answer builders", () => {
 
     // Draft mutation helpers enforce single-select vs multi-select semantics.
     let mutDraft = createEmptyQuestionDraft();
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[0]!, "React");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 0, "React");
     expect(mutDraft.selectedLabels.Framework).toEqual(["React"]);
-    mutDraft = applyCustomTextToDraft(mutDraft, items[0]!, "Svelte");
+    mutDraft = applyCustomTextToDraft(mutDraft, items, 0, "Svelte");
     expect(mutDraft.selectedLabels.Framework).toEqual([]);
     expect(mutDraft.customText.Framework).toBe("Svelte");
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[0]!, "Vue");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 0, "Vue");
     expect(mutDraft.selectedLabels.Framework).toEqual(["Vue"]);
     expect(mutDraft.customText.Framework).toBeUndefined();
 
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[1]!, "Lint");
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[1]!, "Types");
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[1]!, "Lint");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 1, "Lint");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 1, "Types");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 1, "Lint");
     expect(mutDraft.selectedLabels.Checks).toEqual(["Types"]);
+  });
+
+  it("keeps drafts and answers apart when questions share a header", () => {
+    const items = parseQuestionItems({
+      questions: [
+        { header: "Env", question: "Build env?", options: [{ label: "A" }, { label: "B" }] },
+        { header: "Env", question: "Deploy env?", options: [{ label: "A" }, { label: "B" }] },
+      ],
+    });
+    expect(getQuestionDraftKeys(items)).toEqual(["Env", "Env#2"]);
+
+    let draft = applyOptionToggleToDraft(createEmptyQuestionDraft(), items, 0, "A");
+    expect(getDraftSelectedLabels(items, 1, draft)).toEqual([]);
+    expect(areAllQuestionsAnswered(items, draft)).toBe(false);
+    draft = applyOptionToggleToDraft(draft, items, 1, "B");
+    expect(getDraftSelectedLabels(items, 0, draft)).toEqual(["A"]);
+
+    // Paseo reads the header first, and Claude can also read the question text.
+    expect(buildQuestionAnswers(items, draft)).toEqual({ Env: "A", "Deploy env?": "B" });
+    const md = formatDeferredAnswersMarkdown("Envs", items, draft);
+    expect(md).toContain("- **Env** (Build env?): A");
+    expect(md).toContain("- **Env** (Deploy env?): B");
+  });
+
+  it("sends no extra key when duplicate questions also share their text", () => {
+    const question = { header: "Env", question: "Which env?", options: [{ label: "A" }] };
+    const items = parseQuestionItems({
+      questions: [question, { ...question, options: [{ label: "B" }] }],
+    });
+    let draft = applyOptionToggleToDraft(createEmptyQuestionDraft(), items, 0, "A");
+    draft = applyOptionToggleToDraft(draft, items, 1, "B");
+
+    expect(buildQuestionAnswers(items, draft)).toEqual({ Env: "A" });
+    const md = formatDeferredAnswersMarkdown("Envs", items, draft);
+    expect(md).toContain("- **Env** (Which env?): A");
+    expect(md).toContain("- **Env** (Which env?): B");
+  });
+
+  it("does not use a question text that is another question's header as a key", () => {
+    const items = parseQuestionItems({
+      questions: [
+        { header: "Env", question: "Build?", options: [{ label: "A" }] },
+        { header: "Env", question: "Region", options: [{ label: "B" }] },
+        { header: "Region", question: "Where?", options: [{ label: "C" }] },
+      ],
+    });
+    let draft = createEmptyQuestionDraft();
+    draft = applyOptionToggleToDraft(draft, items, 0, "A");
+    draft = applyOptionToggleToDraft(draft, items, 1, "B");
+    draft = applyOptionToggleToDraft(draft, items, 2, "C");
+
+    expect(buildQuestionAnswers(items, draft)).toEqual({ Env: "A", Region: "C" });
+  });
+
+  it("does not read another question's draft through the index fallback", () => {
+    const items = parseQuestionItems({
+      questions: [
+        { id: "1", header: "First", question: "A?", options: [{ label: "Yes" }] },
+        { header: "Second", question: "B?", options: [{ label: "Yes" }] },
+      ],
+    });
+    const draft = applyOptionToggleToDraft(createEmptyQuestionDraft(), items, 0, "Yes");
+    expect(getDraftSelectedLabels(items, 1, draft)).toEqual([]);
   });
 
   it("detects shouldSubmitEmptyOnDismiss only when every question is optional free text", () => {
@@ -352,21 +433,7 @@ describe("orchestrator persistent question lifecycle", () => {
     });
 
     // External deny keeps question as deferred, while explicit dismiss removes it.
-    await orchestrator.handlePermissionBefore(
-      {
-        agent,
-        request: {
-          id: "req_deny",
-          provider: "claude",
-          name: "Question",
-          kind: "question",
-          input: {
-            questions: [{ header: "H", question: "Q?", options: [{ label: "Yes" }] }],
-          },
-        },
-      },
-      paseo,
-    );
+    await orchestrator.handlePermissionBefore(questionRequest(agent, "req_deny"), paseo);
     await orchestrator.handlePermissionAfter(
       { agent, requestId: "req_deny", resolution: { behavior: "deny", message: "Interrupted" } },
       paseo,
@@ -402,6 +469,79 @@ describe("orchestrator persistent question lifecycle", () => {
         },
       },
     });
+  });
+
+  it.each(["Dismissed by user", "Permission request canceled", "anything else", undefined])(
+    "keeps an externally denied question as deferred and dismisses it without an rpc: %s",
+    async (message) => {
+      useTempHome();
+      const { paseo, respondSpy } = createMockPaseo();
+      const orchestrator = new ChatUxOrchestrator();
+      const agent = makeAgent("agt_deny");
+      await orchestrator.handlePermissionBefore(questionRequest(agent, "req_1"), paseo);
+
+      await orchestrator.handlePermissionAfter(
+        { agent, requestId: "req_1", resolution: { behavior: "deny", message } },
+        paseo,
+      );
+      const snap = await orchestrator.buildSnapshot(paseo, "agt_deny");
+      expect(snap.questions[0]?.status).toBe("deferred");
+
+      expect(await orchestrator.dismissQuestion(paseo, { key: "agt_deny:req_1" })).toEqual({
+        ok: true,
+      });
+      expect(respondSpy).not.toHaveBeenCalled();
+      expect((await orchestrator.buildSnapshot(paseo, "agt_deny")).questions).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    { name: "still pending", pending: [{ id: "req_1" }], status: "live" },
+    { name: "gone", pending: [], status: "deferred" },
+    { name: "from a missing agent", pending: null, status: "deferred" },
+    { name: "unknown", pending: "throws", status: "deferred" },
+  ])("after a failed live submit, request $name means $status", async ({ pending, status }) => {
+    useTempHome();
+    const { paseo, respondSpy, refreshSpy } = createMockPaseo();
+    respondSpy.mockRejectedValue(new Error("socket closed"));
+    if (pending === "throws") {
+      refreshSpy.mockRejectedValue(new Error("daemon unreachable"));
+    } else {
+      refreshSpy.mockResolvedValue(pending && { agent: { pendingPermissions: pending } });
+    }
+    const orchestrator = new ChatUxOrchestrator();
+    const agent = makeAgent("agt_flaky");
+    await orchestrator.handlePermissionBefore(questionRequest(agent, "req_1"), paseo);
+
+    const draft = { activeIndex: 0, selectedLabels: { H: ["Yes"] }, customText: {} };
+    const result = await orchestrator.submitQuestion(paseo, { key: "agt_flaky:req_1", draft });
+    expect(result).toEqual({ ok: false, mode: "permission", error: "socket closed" });
+
+    const snap = await orchestrator.buildSnapshot(paseo, "agt_flaky");
+    expect(snap.questions[0]?.status).toBe(status);
+    expect(snap.questions[0]?.draft).toEqual(draft);
+  });
+
+  it.each([
+    { kind: "required", options: [{ label: "Yes" }], allowEmpty: false },
+    { kind: "optional", options: [], allowEmpty: true },
+  ])("lets a $kind prompt be dismissed after its request dies", async (question) => {
+    useTempHome();
+    const { paseo, respondSpy } = createMockPaseo();
+    respondSpy.mockRejectedValue(new Error("No pending permission request"));
+    const orchestrator = new ChatUxOrchestrator();
+    const agent = makeAgent("agt_dead");
+    const request = questionRequest(agent, "req_1");
+    request.request.input.questions = [{ header: "H", question: "Q?", ...question }];
+    await orchestrator.handlePermissionBefore(request, paseo);
+
+    const key = "agt_dead:req_1";
+    expect((await orchestrator.dismissQuestion(paseo, { key })).ok).toBe(false);
+    const snap = await orchestrator.buildSnapshot(paseo, "agt_dead");
+    expect(snap.questions[0]?.status).toBe("deferred");
+
+    expect(await orchestrator.dismissQuestion(paseo, { key })).toEqual({ ok: true });
+    expect(respondSpy).toHaveBeenCalledTimes(1);
   });
 
   it("retains deferred questions if sending to chat fails", async () => {

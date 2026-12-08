@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View, type PressableStateCallbackType } from "react-native";
 import type { TrackedQuestionItem } from "../shared/contracts";
 import {
@@ -13,6 +13,7 @@ import {
   type QuestionDraft,
   type QuestionItem,
 } from "../shared/questions";
+import { createDebouncedSave, createDraftSync, editDraft, receiveDraft } from "./draft-sync";
 import { buildStepEntries, QuestionOptionsEditor, QuestionStepTabs } from "./question-options";
 import { raised, tint } from "./theme";
 
@@ -53,23 +54,17 @@ export function QuestionCard({
   onOpenAgent,
 }: QuestionCardProps) {
   const { colors } = theme;
-  const [localDraft, setLocalDraft] = useState<{
-    baseUpdatedAt: number;
-    draft: QuestionDraft;
-  } | null>(null);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sync, setSync] = useState(() => createDraftSync(item.draft));
+  const [saver] = useState(createDebouncedSave);
 
+  useEffect(() => saver.flush, [saver]);
   useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-    };
-  }, []);
+    if (sync.takeovers > 0) saver.cancel();
+  }, [saver, sync.takeovers]);
 
-  const draft =
-    localDraft && localDraft.baseUpdatedAt === item.updatedAt ? localDraft.draft : item.draft;
+  const received = receiveDraft(sync, item.draft);
+  if (received !== sync) setSync(received);
+  const { draft } = received;
   const questionCount = item.questions.length;
   const safeIndex = Math.min(Math.max(0, draft.activeIndex), Math.max(0, questionCount - 1));
   const activeQuestion = item.questions[safeIndex];
@@ -77,44 +72,40 @@ export function QuestionCard({
 
   if (!activeQuestion) return null;
 
-  const selectedLabels = getDraftSelectedLabels(activeQuestion, safeIndex, draft);
-  const customText = getDraftCustomText(activeQuestion, safeIndex, draft);
+  const selectedLabels = getDraftSelectedLabels(item.questions, safeIndex, draft);
+  const customText = getDraftCustomText(item.questions, safeIndex, draft);
   const canSubmit = areAllQuestionsAnswered(item.questions, draft) && !pending;
   const isDeferred = item.status === "deferred";
   const dismissLabel = resolveDismissText(item, activeQuestion);
 
   const commitDraft = (nextDraft: QuestionDraft, debounceMs = 0) => {
-    setLocalDraft({ baseUpdatedAt: item.updatedAt, draft: nextDraft });
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    setSync((current) => editDraft(current, nextDraft));
     if (debounceMs > 0) {
-      saveTimerRef.current = setTimeout(() => {
-        saveTimerRef.current = null;
-        onSaveDraft(item.key, nextDraft);
-      }, debounceMs);
+      saver.schedule(() => onSaveDraft(item.key, nextDraft), debounceMs);
       return;
     }
+    saver.cancel();
     onSaveDraft(item.key, nextDraft);
   };
 
   const toggleOption = (label: string) => {
     if (!pending) {
-      commitDraft(applyOptionToggleToDraft(draft, activeQuestion, label));
+      commitDraft(applyOptionToggleToDraft(draft, item.questions, safeIndex, label));
     }
   };
 
   const handleCustomTextChange = (text: string) => {
-    commitDraft(applyCustomTextToDraft(draft, activeQuestion, text), 300);
+    commitDraft(applyCustomTextToDraft(draft, item.questions, safeIndex, text), 300);
   };
 
   const handleSubmit = () => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    saver.cancel();
     onSubmit(item.key, draft);
+  };
+
+  const handleDismiss = () => {
+    saver.cancel();
+    onDismiss(item.key);
   };
 
   return (
@@ -221,7 +212,7 @@ export function QuestionCard({
         <Pressable
           accessibilityRole="button"
           disabled={pending}
-          onPress={() => onDismiss(item.key)}
+          onPress={handleDismiss}
           style={({ hovered }: HoverState) => [
             styles.secondaryBtn,
             {
