@@ -1,0 +1,35 @@
+name: Research
+description: A question to answer before building a plugin or feature
+title: "research: "
+body:
+  - type: markdown
+    attributes:
+      value: The answer goes in `docs/research/<topic>.md`. See `docs/standards/research.md`.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources to check
+      value: |
+        - [ ] Latest Paseo release
+        - [ ] Paseo source and docs
+        - [ ] `@getpaseo/plugin` types
+        - [ ] Third-party plugins
+        - [ ] Claude Code, Codex, OpenCode, Zed behavior
+    validations:
+      required: true
+  - type: dropdown
+    id: plugin-or-core
+    attributes:
+      label: Can a plugin do this cleanly, or does Paseo core need a change?
+      options:
+        - Not sure yet
+        - Plugin can do it
+        - Needs a Paseo core change
+    validations:
+      required: true
