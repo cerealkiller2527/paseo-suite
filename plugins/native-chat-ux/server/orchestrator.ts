@@ -76,9 +76,10 @@ export class ChatUxOrchestrator {
     });
   }
 
-  isAutoApproveEnabled(rootAgentId: string): boolean {
+  // The flag lives on the root parent: that is where the permission hook reads it.
+  isAutoApproveEnabled(agentId: string): boolean {
     return this.permissionBroker.isAutoApproveEnabled(
-      rootAgentId,
+      this.lineage.getRootParentId(agentId),
       this.settings.defaultScopedAutoApprove,
     );
   }
@@ -99,13 +100,13 @@ export class ChatUxOrchestrator {
   private async commitAndNotify(
     paseo: PaseoApi,
     agentId: string,
-    options: { save?: boolean; ancestors?: readonly string[] } = {},
+    options: { save?: boolean; targets?: readonly string[] } = {},
   ): Promise<void> {
     this.syncAttention(agentId);
     if (options.save) {
       this.scheduleSave();
     }
-    const targets = options.ancestors ?? this.lineage.getAncestorIds(agentId);
+    const targets = options.targets ?? this.lineage.getAncestorIds(agentId);
     await this.streamBus.publishMany(targets, async (targetId) => ({
       type: "snapshot",
       state: await this.buildSnapshot(paseo, targetId),
@@ -147,7 +148,7 @@ export class ChatUxOrchestrator {
     if (request.kind === "question") {
       if (!this.settings.persistQuestions) return;
       if (!this.questionStore.trackLive(payload, rootParentId)) return;
-      await this.commitAndNotify(paseo, agent.id, { save: true, ancestors });
+      await this.commitAndNotify(paseo, agent.id, { save: true, targets: ancestors });
       return;
     }
 
@@ -163,7 +164,7 @@ export class ChatUxOrchestrator {
       bubbleChildPermissions: this.settings.bubbleChildPermissions,
     });
     if (bubbled) {
-      await this.commitAndNotify(paseo, agent.id, { ancestors });
+      await this.commitAndNotify(paseo, agent.id, { targets: ancestors });
     }
   }
 
@@ -225,7 +226,7 @@ export class ChatUxOrchestrator {
     this.lineage.removeAgent(agentId);
     await this.commitAndNotify(paseo, agentId, {
       save: deletedQuestions || deletedAutoApprove,
-      ancestors,
+      targets: ancestors,
     });
   }
 
@@ -243,9 +244,11 @@ export class ChatUxOrchestrator {
     input: { agentId: string; enabled: boolean },
   ): Promise<{ scopedAutoApprove: boolean }> {
     await this.ensureInitialized(paseo);
-    this.permissionBroker.setAutoApprove(input.agentId, input.enabled);
-    await this.commitAndNotify(paseo, input.agentId, { save: true });
-    return { scopedAutoApprove: input.enabled };
+    const rootId = this.lineage.getRootParentId(input.agentId);
+    this.permissionBroker.setAutoApprove(rootId, input.enabled);
+    const tree = [rootId, ...this.lineage.listDescendants(rootId).map((node) => node.id)];
+    await this.commitAndNotify(paseo, input.agentId, { save: true, targets: tree });
+    return { scopedAutoApprove: this.isAutoApproveEnabled(input.agentId) };
   }
 
   async respondPermission(

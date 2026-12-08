@@ -319,6 +319,53 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
     expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(3);
   });
 
+  it("stores the auto-approve flag on the root parent so a mid-level toggle really applies", async () => {
+    useTempHome();
+    const { paseo, respondCalls } = createMockPaseo();
+    const orchestrator = new ChatUxOrchestrator();
+
+    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
+    const mid = makeHookAgent("mid", "root", "codex", "/tmp/repo");
+    const leaf = makeHookAgent("leaf", "mid", "antigravity", "/tmp/repo");
+    for (const agent of [root, mid, leaf]) {
+      await orchestrator.handleAgentCreateAfter({ agent }, paseo);
+    }
+
+    const rootEvents: ChatUxStreamEvent[] = [];
+    const unsub = orchestrator.subscribeAgent("root", (ev) => {
+      rootEvents.push(ev);
+    });
+
+    expect(await orchestrator.setAutoApprove(paseo, { agentId: "mid", enabled: true })).toEqual({
+      scopedAutoApprove: true,
+    });
+    for (const id of ["root", "mid", "leaf"]) {
+      expect((await orchestrator.buildSnapshot(paseo, id)).scopedAutoApprove, id).toBe(true);
+    }
+    expect(rootEvents[rootEvents.length - 1]?.state.scopedAutoApprove).toBe(true);
+
+    await orchestrator.handlePermissionBefore(
+      {
+        agent: leaf,
+        request: {
+          id: "req_read",
+          provider: "antigravity",
+          name: "read",
+          kind: "tool",
+          detail: { type: "read", filePath: "/tmp/repo/src/main.ts" },
+        },
+      },
+      paseo,
+    );
+    expect(respondCalls).toEqual([
+      { agentId: "leaf", requestId: "req_read", response: { behavior: "allow" } },
+    ]);
+
+    await orchestrator.setAutoApprove(paseo, { agentId: "leaf", enabled: false });
+    expect((await orchestrator.buildSnapshot(paseo, "mid")).scopedAutoApprove).toBe(false);
+    unsub();
+  });
+
   it("cleans up on close/archive, stops agents via CLI, and reports permission RPC errors", async () => {
     useTempHome();
     const { paseo } = createMockPaseo({ respondReject: true });
