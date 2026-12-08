@@ -7,7 +7,6 @@ import { trackedQuestionSchema } from "../shared/contracts";
 export const persistedStateSchema = z.object({
   version: z.literal(1).default(1),
   questions: z.record(z.string(), trackedQuestionSchema).default({}),
-  autoApproveParents: z.record(z.string(), z.boolean()).default({}),
   taskReviews: z.record(z.string(), z.unknown()).optional(),
   savedQuotes: z.record(z.string(), z.unknown()).optional(),
 });
@@ -18,7 +17,6 @@ export function emptyPersistedState(): PersistedChatUxState {
   return {
     version: 1,
     questions: {},
-    autoApproveParents: {},
   };
 }
 

@@ -157,25 +157,6 @@ export class LineageRegistry {
     return chain[chain.length - 1] ?? agentId;
   }
 
-  getAllowedRoots(agentId: string, extraCwd?: string): string[] {
-    const roots: string[] = [];
-    const seen = new Set<string>();
-
-    const addCwd = (cwd: string | undefined) => {
-      if (!cwd) return;
-      const trimmed = cwd.trim();
-      if (!trimmed || seen.has(trimmed)) return;
-      seen.add(trimmed);
-      roots.push(trimmed);
-    };
-
-    addCwd(extraCwd);
-    for (const id of this.getAncestorIds(agentId)) {
-      addCwd(this.nodes.get(id)?.cwd);
-    }
-    return roots;
-  }
-
   listDescendants(rootAgentId: string): SubagentItem[] {
     const results: SubagentItem[] = [];
     const visited = new Set<string>([rootAgentId]);

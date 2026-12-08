@@ -81,7 +81,6 @@ export const agentOrchestrationStateSchema = z.object({
   timelineSubagents: z.array(timelineSubagentSchema),
   bubbledPermissions: z.array(bubbledPermissionSchema),
   questions: z.array(trackedQuestionSchema),
-  scopedAutoApprove: z.boolean(),
 });
 
 export type AgentOrchestrationState = z.infer<typeof agentOrchestrationStateSchema>;
@@ -101,17 +100,6 @@ export const chatUxAgentStream = defineSubscription({
     agentId: z.string().min(1),
   }),
   event: chatUxStreamEventSchema,
-});
-
-export const chatuxSetAutoApproveRpc = defineRpc({
-  name: "chatux.set_auto_approve",
-  input: z.object({
-    agentId: z.string().min(1),
-    enabled: z.boolean(),
-  }),
-  output: z.object({
-    scopedAutoApprove: z.boolean(),
-  }),
 });
 
 export const chatuxRespondPermissionRpc = defineRpc({

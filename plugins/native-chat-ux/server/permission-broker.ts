@@ -1,7 +1,5 @@
 import type { PluginHandlerContext, PluginHookPayload } from "@getpaseo/plugin/server";
 import type { BubbledPermissionItem } from "../shared/contracts";
-import { evaluateScopedAutoApprove } from "./auto-approve";
-import type { LineageRegistry } from "./lineage";
 import { toErrorMessage } from "./question-store";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -38,38 +36,8 @@ function summarizeRequestDetail(request: PermissionRequest): string | null {
 
 export class PermissionBroker {
   private readonly bubbled = new Map<string, InternalBubbledPermission>();
-  private readonly autoApproveParents = new Map<string, boolean>();
 
   constructor(private readonly now: () => number) {}
-
-  loadAutoApprove(record: Record<string, boolean>): void {
-    for (const [agentId, enabled] of Object.entries(record)) {
-      this.autoApproveParents.set(agentId, enabled);
-    }
-  }
-
-  toAutoApproveRecord(): Record<string, boolean> {
-    const out: Record<string, boolean> = {};
-    for (const [agentId, enabled] of this.autoApproveParents.entries()) {
-      out[agentId] = enabled;
-    }
-    return out;
-  }
-
-  isAutoApproveEnabled(rootAgentId: string, defaultValue: boolean): boolean {
-    if (this.autoApproveParents.has(rootAgentId)) {
-      return this.autoApproveParents.get(rootAgentId) === true;
-    }
-    return defaultValue;
-  }
-
-  setAutoApprove(agentId: string, enabled: boolean): void {
-    this.autoApproveParents.set(agentId, enabled);
-  }
-
-  deleteAutoApprove(agentId: string): boolean {
-    return this.autoApproveParents.delete(agentId);
-  }
 
   hasPendingForAgent(agentId: string): boolean {
     for (const entry of this.bubbled.values()) {
@@ -103,35 +71,8 @@ export class PermissionBroker {
       .toSorted((a, b) => a.createdAt - b.createdAt);
   }
 
-  async handleChildPermissionBefore(options: {
-    paseo: PaseoApi;
-    lineage: LineageRegistry;
-    payload: PermissionBeforePayload;
-    rootParentId: string;
-    defaultAutoApprove: boolean;
-    bubbleChildPermissions: boolean;
-  }): Promise<boolean> {
-    const { paseo, lineage, payload, rootParentId, defaultAutoApprove, bubbleChildPermissions } =
-      options;
+  bubbleChildPermission(payload: PermissionBeforePayload, rootParentId: string): void {
     const { agent, request } = payload;
-
-    if (this.isAutoApproveEnabled(rootParentId, defaultAutoApprove)) {
-      const allowedRoots = lineage.getAllowedRoots(agent.id, agent.cwd);
-      const decision = evaluateScopedAutoApprove({ request, childCwd: agent.cwd, allowedRoots });
-      if (decision.allow) {
-        try {
-          await paseo.agents.ref(agent.id).respondToPermission({
-            requestId: request.id,
-            response: { behavior: "allow" },
-          });
-          return false;
-        } catch {
-          // Fall back to bubbling when automatic approval fails on the daemon.
-        }
-      }
-    }
-
-    if (!bubbleChildPermissions) return false;
 
     const key = `${agent.id}:${request.id}`;
     this.bubbled.set(key, {
@@ -151,7 +92,6 @@ export class PermissionBroker {
         createdAt: this.now(),
       },
     });
-    return true;
   }
 
   async respondPermission(

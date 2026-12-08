@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, ProviderIcon, SettingsCard, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { Pressable, StyleSheet, Text, View, type PressableStateCallbackType } from "react-native";
 import type {
   BubbledPermissionItem,
@@ -17,12 +17,9 @@ export interface SubagentStripProps {
   subagents: readonly SubagentItem[];
   timelineSubagents: readonly TimelineSubagentItem[];
   bubbledPermissions: readonly BubbledPermissionItem[];
-  scopedAutoApprove: boolean;
   pendingPermissionKey: string | null;
   pendingStopAgentId: string | null;
-  pendingAutoApprove: boolean;
   actionError: string | null;
-  onToggleAutoApprove(enabled: boolean): void;
   onRespondPermission(input: PermissionRespondPayload): void;
   onStopAgent(agentId: string): void;
   onOpenAgent?(agentId: string): void;
@@ -51,12 +48,9 @@ export function SubagentStrip(props: SubagentStripProps) {
     subagents,
     timelineSubagents,
     bubbledPermissions,
-    scopedAutoApprove,
     pendingPermissionKey,
     pendingStopAgentId,
-    pendingAutoApprove,
     actionError,
-    onToggleAutoApprove,
     onRespondPermission,
     onStopAgent,
     onOpenAgent,
@@ -74,16 +68,6 @@ export function SubagentStrip(props: SubagentStripProps) {
           {subagents.length}
         </Text>
       </View>
-
-      <SettingsCard>
-        <SettingsSwitch
-          label="Scoped auto-approve"
-          hint="Auto-allow child reads, edits inside workspace roots, and safe test or git-status checks."
-          value={scopedAutoApprove}
-          disabled={pendingAutoApprove}
-          onValueChange={onToggleAutoApprove}
-        />
-      </SettingsCard>
 
       {actionError ? (
         <View style={[styles.errorBanner, { backgroundColor: tint(colors.statusDanger, colors) }]}>

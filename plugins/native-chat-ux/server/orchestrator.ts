@@ -49,7 +49,6 @@ export class ChatUxOrchestrator {
       this.initPromise = (async () => {
         const persisted = await loadPersistedState();
         this.questionStore.loadFromRecord(persisted.questions);
-        this.permissionBroker.loadAutoApprove(persisted.autoApproveParents);
       })();
     }
     await this.initPromise;
@@ -72,15 +71,7 @@ export class ChatUxOrchestrator {
     void savePersistedState({
       version: 1,
       questions: this.questionStore.toRecord(),
-      autoApproveParents: this.permissionBroker.toAutoApproveRecord(),
     });
-  }
-
-  isAutoApproveEnabled(rootAgentId: string): boolean {
-    return this.permissionBroker.isAutoApproveEnabled(
-      rootAgentId,
-      this.settings.defaultScopedAutoApprove,
-    );
   }
 
   private syncAttention(agentId: string): void {
@@ -99,13 +90,13 @@ export class ChatUxOrchestrator {
   private async commitAndNotify(
     paseo: PaseoApi,
     agentId: string,
-    options: { save?: boolean; ancestors?: readonly string[] } = {},
+    options: { save?: boolean; targets?: readonly string[] } = {},
   ): Promise<void> {
     this.syncAttention(agentId);
     if (options.save) {
       this.scheduleSave();
     }
-    const targets = options.ancestors ?? this.lineage.getAncestorIds(agentId);
+    const targets = options.targets ?? this.lineage.getAncestorIds(agentId);
     await this.streamBus.publishMany(targets, async (targetId) => ({
       type: "snapshot",
       state: await this.buildSnapshot(paseo, targetId),
@@ -123,7 +114,6 @@ export class ChatUxOrchestrator {
       timelineSubagents,
       bubbledPermissions: this.permissionBroker.listForSubtree(targetAgentId, descendantIds),
       questions: this.questionStore.listForSubtree(targetAgentId, descendantIds),
-      scopedAutoApprove: this.isAutoApproveEnabled(targetAgentId),
     };
   }
 
@@ -147,24 +137,15 @@ export class ChatUxOrchestrator {
     if (request.kind === "question") {
       if (!this.settings.persistQuestions) return;
       if (!this.questionStore.trackLive(payload, rootParentId)) return;
-      await this.commitAndNotify(paseo, agent.id, { save: true, ancestors });
+      await this.commitAndNotify(paseo, agent.id, { save: true, targets: ancestors });
       return;
     }
 
     const isChild = Boolean(agent.parentAgentId) || rootParentId !== agent.id;
-    if (!isChild) return;
+    if (!isChild || !this.settings.bubbleChildPermissions) return;
 
-    const bubbled = await this.permissionBroker.handleChildPermissionBefore({
-      paseo,
-      lineage: this.lineage,
-      payload,
-      rootParentId,
-      defaultAutoApprove: this.settings.defaultScopedAutoApprove,
-      bubbleChildPermissions: this.settings.bubbleChildPermissions,
-    });
-    if (bubbled) {
-      await this.commitAndNotify(paseo, agent.id, { ancestors });
-    }
+    this.permissionBroker.bubbleChildPermission(payload, rootParentId);
+    await this.commitAndNotify(paseo, agent.id, { targets: ancestors });
   }
 
   async handlePermissionAfter(
@@ -221,11 +202,10 @@ export class ChatUxOrchestrator {
 
     this.permissionBroker.clearForAgent(agentId);
     const deletedQuestions = this.questionStore.deleteForAgent(agentId);
-    const deletedAutoApprove = this.permissionBroker.deleteAutoApprove(agentId);
     this.lineage.removeAgent(agentId);
     await this.commitAndNotify(paseo, agentId, {
-      save: deletedQuestions || deletedAutoApprove,
-      ancestors,
+      save: deletedQuestions,
+      targets: ancestors,
     });
   }
 
@@ -236,16 +216,6 @@ export class ChatUxOrchestrator {
     const changed = this.questionStore.deferLiveForAgent(agentId);
     this.lineage.setStatus(agentId, "closed");
     await this.commitAndNotify(paseo, agentId, { save: changed });
-  }
-
-  async setAutoApprove(
-    paseo: PaseoApi,
-    input: { agentId: string; enabled: boolean },
-  ): Promise<{ scopedAutoApprove: boolean }> {
-    await this.ensureInitialized(paseo);
-    this.permissionBroker.setAutoApprove(input.agentId, input.enabled);
-    await this.commitAndNotify(paseo, input.agentId, { save: true });
-    return { scopedAutoApprove: input.enabled };
   }
 
   async respondPermission(

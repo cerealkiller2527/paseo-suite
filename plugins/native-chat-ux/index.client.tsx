@@ -30,7 +30,7 @@ export default function contribute(client: PluginClientContext) {
       id: "open-subagents-and-questions",
       title: "Open Subagents & Questions",
       icon: "GitBranch",
-      keywords: ["subagents", "questions", "permissions", "auto-approve", "orchestration"],
+      keywords: ["subagents", "questions", "permissions", "orchestration"],
       context: "agent",
       onSelect({ agent, workspaceLayout }) {
         openOrchestrationPanel(workspaceLayout, agent.id);

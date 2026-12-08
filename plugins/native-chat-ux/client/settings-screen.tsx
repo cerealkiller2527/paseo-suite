@@ -24,13 +24,6 @@ export function ChatUxSettingsScreen({ theme, layout }: PluginSurfaceProps) {
             onValueChange={(bubbleChildPermissions) => updatePatch({ bubbleChildPermissions })}
             disabled={!ready}
           />
-          <SettingsSwitch
-            label="Default scoped auto-approve"
-            hint="Enable scoped auto-approval for safe workspace reads, edits, and test checks on new parent chats."
-            value={values.defaultScopedAutoApprove}
-            onValueChange={(defaultScopedAutoApprove) => updatePatch({ defaultScopedAutoApprove })}
-            disabled={!ready}
-          />
         </SettingsCard>
       </SettingsSection>
 

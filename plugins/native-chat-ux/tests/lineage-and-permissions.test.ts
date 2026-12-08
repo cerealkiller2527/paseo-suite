@@ -5,7 +5,8 @@ import type { PluginHandlerContext, PluginHookAgent } from "@getpaseo/plugin/ser
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LineageRegistry } from "../server/lineage";
 import { ChatUxOrchestrator } from "../server/orchestrator";
-import { flushPersistedWrites } from "../server/persist";
+import { flushPersistedWrites, loadPersistedState, resolveStatePaths } from "../server/persist";
+import { chatUxSettings, DEFAULT_CHAT_UX_SETTINGS } from "../shared/settings";
 import type { ChatUxStreamEvent } from "../shared/contracts";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -147,11 +148,6 @@ describe("LineageRegistry", () => {
     ]);
 
     expect(lineage.getRootParentId("grandchild_agy")).toBe("root_claude");
-    expect(lineage.getAllowedRoots("grandchild_agy")).toEqual([
-      "/tmp/repo-wt2",
-      "/tmp/repo-wt1",
-      "/tmp/repo",
-    ]);
 
     const descendants = lineage.listDescendants("root_claude");
     expect(descendants.map((d) => [d.id, d.depth])).toEqual([
@@ -208,8 +204,8 @@ describe("LineageRegistry", () => {
   });
 });
 
-describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
-  it("auto-approves safe grandchild actions when parent enables scoped auto-approve and bubbles unsafe ones", async () => {
+describe("Orchestrator bubbling and lifecycle hooks", () => {
+  it("bubbles every grandchild action to the root parent and never answers on its own", async () => {
     useTempHome();
     const { paseo, respondCalls } = createMockPaseo();
     const orchestrator = new ChatUxOrchestrator();
@@ -227,31 +223,21 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
       events.push(ev);
     });
 
-    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
-
-    // Safe edit inside allowed root is auto-approved without bubbling.
+    // Even a plain read inside the workspace goes to the parent.
     await orchestrator.handlePermissionBefore(
       {
         agent: grandchild,
         request: {
-          id: "req_safe_edit",
+          id: "req_read",
           provider: "antigravity",
-          name: "edit",
+          name: "read",
           kind: "tool",
-          detail: { type: "edit", filePath: "/tmp/repo/src/main.ts" },
+          detail: { type: "read", filePath: "/tmp/repo/src/main.ts" },
         },
       },
       paseo,
     );
-    expect(respondCalls).toEqual([
-      {
-        agentId: "grandchild",
-        requestId: "req_safe_edit",
-        response: { behavior: "allow" },
-      },
-    ]);
 
-    // Unsafe git push command is NOT auto-approved and bubbles up to root.
     await orchestrator.handlePermissionBefore(
       {
         agent: grandchild,
@@ -271,12 +257,13 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
       paseo,
     );
 
+    expect(respondCalls).toEqual([]);
     const snap = await orchestrator.buildSnapshot(paseo, "root");
-    expect(snap.scopedAutoApprove).toBe(true);
-    expect(snap.bubbledPermissions).toHaveLength(1);
-    expect(snap.bubbledPermissions[0]?.childAgentId).toBe("grandchild");
-    expect(snap.bubbledPermissions[0]?.summary).toBe("git push origin main");
-    expect(events[events.length - 1]?.state.bubbledPermissions).toHaveLength(1);
+    expect(snap.bubbledPermissions.map((item) => [item.childAgentId, item.summary])).toEqual([
+      ["grandchild", "/tmp/repo/src/main.ts"],
+      ["grandchild", "git push origin main"],
+    ]);
+    expect(events[events.length - 1]?.state.bubbledPermissions).toHaveLength(2);
 
     // User allows the bubbled permission from parent panel.
     const routeResult = await orchestrator.respondPermission(paseo, {
@@ -286,14 +273,59 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
       selectedActionId: "allow_once",
     });
     expect(routeResult).toEqual({ ok: true });
-    expect(respondCalls[1]).toEqual({
+    expect(respondCalls[0]).toEqual({
       agentId: "grandchild",
       requestId: "req_unsafe_push",
       response: { behavior: "allow", selectedActionId: "allow_once" },
     });
-    expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(0);
+    expect(
+      (await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions.map((i) => i.requestId),
+    ).toEqual(["req_read"]);
 
     unsub();
+  });
+
+  it("ignores auto-approve values saved by older versions", async () => {
+    useTempHome();
+    const { dataDir, stateFile } = resolveStatePaths();
+    fs.mkdirSync(dataDir, { recursive: true });
+    for (const legacy of [{ root: true }, "junk"]) {
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({ version: 1, questions: {}, autoApproveParents: legacy }),
+      );
+      expect(await loadPersistedState()).toEqual({ version: 1, questions: {} });
+    }
+
+    const settings = chatUxSettings.schema.parse({ defaultScopedAutoApprove: true });
+    expect(settings).toEqual(DEFAULT_CHAT_UX_SETTINGS);
+
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ version: 1, questions: {}, autoApproveParents: { root: true } }),
+    );
+    const { paseo, respondCalls } = createMockPaseo();
+    const orchestrator = new ChatUxOrchestrator();
+    orchestrator.setSettings(settings);
+    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
+    const child = makeHookAgent("child", "root", "codex", "/tmp/repo");
+    await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
+    await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
+    await orchestrator.handlePermissionBefore(
+      {
+        agent: child,
+        request: {
+          id: "req_read",
+          provider: "codex",
+          name: "read",
+          kind: "tool",
+          detail: { type: "read", filePath: "/tmp/repo/a.ts" },
+        },
+      },
+      paseo,
+    );
+    expect(respondCalls).toEqual([]);
+    expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(1);
   });
 
   it("cleans up on close/archive, stops agents via CLI, and reports permission RPC errors", async () => {
