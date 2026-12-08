@@ -8,7 +8,6 @@ export const chatUxSettings = defineSettings({
   schema: z.object({
     bubbleChildPermissions: z.boolean().default(true).catch(true),
     persistQuestions: z.boolean().default(true).catch(true),
-    defaultScopedAutoApprove: z.boolean().default(false).catch(false),
   }),
 });
 
@@ -17,5 +16,4 @@ export type ChatUxSettings = z.infer<typeof chatUxSettings.schema>;
 export const DEFAULT_CHAT_UX_SETTINGS: ChatUxSettings = {
   bubbleChildPermissions: true,
   persistQuestions: true,
-  defaultScopedAutoApprove: false,
 };

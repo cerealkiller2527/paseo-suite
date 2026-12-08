@@ -5,7 +5,8 @@ import type { PluginHandlerContext, PluginHookAgent } from "@getpaseo/plugin/ser
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LineageRegistry } from "../server/lineage";
 import { ChatUxOrchestrator } from "../server/orchestrator";
-import { flushPersistedWrites } from "../server/persist";
+import { flushPersistedWrites, loadPersistedState, resolveStatePaths } from "../server/persist";
+import { chatUxSettings, DEFAULT_CHAT_UX_SETTINGS } from "../shared/settings";
 import type { ChatUxStreamEvent } from "../shared/contracts";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -282,6 +283,49 @@ describe("Orchestrator bubbling and lifecycle hooks", () => {
     ).toEqual(["req_read"]);
 
     unsub();
+  });
+
+  it("ignores auto-approve values saved by older versions", async () => {
+    useTempHome();
+    const { dataDir, stateFile } = resolveStatePaths();
+    fs.mkdirSync(dataDir, { recursive: true });
+    for (const legacy of [{ root: true }, "junk"]) {
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({ version: 1, questions: {}, autoApproveParents: legacy }),
+      );
+      expect(await loadPersistedState()).toEqual({ version: 1, questions: {} });
+    }
+
+    const settings = chatUxSettings.schema.parse({ defaultScopedAutoApprove: true });
+    expect(settings).toEqual(DEFAULT_CHAT_UX_SETTINGS);
+
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ version: 1, questions: {}, autoApproveParents: { root: true } }),
+    );
+    const { paseo, respondCalls } = createMockPaseo();
+    const orchestrator = new ChatUxOrchestrator();
+    orchestrator.setSettings(settings);
+    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
+    const child = makeHookAgent("child", "root", "codex", "/tmp/repo");
+    await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
+    await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
+    await orchestrator.handlePermissionBefore(
+      {
+        agent: child,
+        request: {
+          id: "req_read",
+          provider: "codex",
+          name: "read",
+          kind: "tool",
+          detail: { type: "read", filePath: "/tmp/repo/a.ts" },
+        },
+      },
+      paseo,
+    );
+    expect(respondCalls).toEqual([]);
+    expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(1);
   });
 
   it("cleans up on close/archive, stops agents via CLI, and reports permission RPC errors", async () => {
