@@ -16,21 +16,113 @@ export interface ScopedAutoApproveDecision {
   reason: string;
 }
 
-const SAFE_SHELL_PREFIXES = [
-  "npm test",
-  "npm run test",
-  "npm run check",
-  "npm run lint",
-  "npm run typecheck",
-  "npx vitest",
-  "npx tsc --noEmit",
-  "pytest",
-  "cargo test",
-  "go test",
-  "git status",
-  "git diff",
-  "git log",
-] as const;
+interface ShellRule {
+  prefix: string;
+  flags?: readonly string[];
+  flagPatterns?: readonly RegExp[];
+  positionals?: boolean;
+}
+
+const NPM_SCRIPT_FLAGS = ["--", "--run", "--silent"];
+
+// Allowlist, not blocklist: git accepts abbreviated long options (--outp=) and
+// go/cargo/pytest all have flags that run arbitrary programs.
+const SAFE_SHELL_RULES: readonly ShellRule[] = [
+  { prefix: "npm test", flags: NPM_SCRIPT_FLAGS },
+  { prefix: "npm run test", flags: NPM_SCRIPT_FLAGS },
+  { prefix: "npm run check", flags: NPM_SCRIPT_FLAGS },
+  { prefix: "npm run lint", flags: NPM_SCRIPT_FLAGS },
+  { prefix: "npm run typecheck", flags: NPM_SCRIPT_FLAGS },
+  { prefix: "npx vitest", flags: ["--run", "--silent"], positionals: true },
+  { prefix: "npx tsc --noEmit" },
+  {
+    prefix: "pytest",
+    flags: ["-q", "-v", "-vv", "-x", "-s", "-k", "--lf", "--ff"],
+    flagPatterns: [/^--tb=(?:auto|long|short|line|native|no)$/],
+    positionals: true,
+  },
+  {
+    prefix: "cargo test",
+    flags: [
+      "--",
+      "-q",
+      "--quiet",
+      "--lib",
+      "--bins",
+      "--tests",
+      "--doc",
+      "--workspace",
+      "--all-targets",
+      "--release",
+      "--no-fail-fast",
+      "--nocapture",
+    ],
+    flagPatterns: [/^--test-threads=\d+$/],
+    positionals: true,
+  },
+  {
+    prefix: "go test",
+    flags: ["-v", "-race", "-short", "-cover", "-failfast"],
+    flagPatterns: [/^-count=\d+$/, /^-run=[\w.^$]+$/, /^-timeout=\d+[smh]$/],
+    positionals: true,
+  },
+  {
+    prefix: "git status",
+    flags: ["--", "-s", "--short", "-b", "--branch", "-sb", "--porcelain"],
+    positionals: true,
+  },
+  {
+    prefix: "git diff",
+    flags: [
+      "--",
+      "--cached",
+      "--staged",
+      "--stat",
+      "--shortstat",
+      "--numstat",
+      "--name-only",
+      "--name-status",
+      "--check",
+      "--no-color",
+      "--no-ext-diff",
+    ],
+    flagPatterns: [/^-U\d+$/, /^--unified=\d+$/],
+    positionals: true,
+  },
+  {
+    prefix: "git log",
+    flags: [
+      "--",
+      "-n",
+      "-p",
+      "--patch",
+      "--oneline",
+      "--stat",
+      "--graph",
+      "--decorate",
+      "--all",
+      "--name-only",
+      "--name-status",
+      "--no-merges",
+      "--reverse",
+      "--no-color",
+    ],
+    flagPatterns: [/^-n?\d+$/, /^--max-count=\d+$/],
+    positionals: true,
+  },
+];
+
+// No quotes, escapes, globs, or "$": what we split on is exactly what the shell runs.
+const SAFE_SHELL_TOKEN = /^[\w./:=@,+%^-][\w./:=@,+%^~-]*$/;
+
+function isAllowedShellToken(token: string, rule: ShellRule): boolean {
+  if (!SAFE_SHELL_TOKEN.test(token)) return false;
+  if (!token.startsWith("-")) return rule.positionals === true;
+  return (
+    (rule.flags?.includes(token) ?? false) ||
+    (rule.flagPatterns?.some((pattern) => pattern.test(token)) ?? false)
+  );
+}
 
 // Editing any of these and then running an auto-approved test or check command
 // would execute arbitrary code, so writes to them always need a human.
@@ -320,23 +412,20 @@ function evaluateShellTool(
   }
 
   const normalized = rawCommand.trim().replace(/[ \t]+/g, " ");
-  const matchedPrefix = SAFE_SHELL_PREFIXES.find(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix} `),
+  const rule = SAFE_SHELL_RULES.find(
+    (candidate) => normalized === candidate.prefix || normalized.startsWith(`${candidate.prefix} `),
   );
-  if (!matchedPrefix) {
+  if (!rule) {
     return { allow: false, reason: "Command is not in the safe test/check allowlist." };
   }
 
-  if (
-    matchedPrefix.startsWith("git ") &&
-    /\s--(?:output(?:=|\s|$)|ext-diff(?:\s|$)|exec(?:=|\s|$)|upload-pack(?:=|\s|$))/i.test(
-      normalized,
-    )
-  ) {
-    return { allow: false, reason: "Git write or execution flag is not auto-approved." };
+  const args = normalized.slice(rule.prefix.length).split(" ").filter(Boolean);
+  const badArg = args.find((arg) => !isAllowedShellToken(arg, rule));
+  if (badArg !== undefined) {
+    return { allow: false, reason: `Argument "${badArg}" is not on the safe list for ${rule.prefix}.` };
   }
 
-  return { allow: true, reason: `Allowed safe shell command (${matchedPrefix}).` };
+  return { allow: true, reason: `Allowed safe shell command (${rule.prefix}).` };
 }
 
 export function evaluateScopedAutoApprove(
