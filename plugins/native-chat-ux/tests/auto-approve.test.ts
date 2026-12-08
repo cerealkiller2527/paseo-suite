@@ -49,19 +49,64 @@ describe("evaluateScopedAutoApprove", () => {
         allowedRoots: ALLOWED_ROOTS,
       }).allow,
     ).toBe(true);
+  });
 
-    expect(
-      evaluateScopedAutoApprove({
-        request: makeToolRequest({
-          type: "search",
-          query: "useAgent",
-          toolName: "grep",
-          filePaths: ["src/client.tsx", `${PARENT_ROOT}/package.json`],
-        }),
+  it("approves a filename glob only when its input path is present and inside the roots", () => {
+    function glob(query: string, input?: PermissionRequest["input"]): boolean {
+      return evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "search", query, toolName: "glob" }, { input }),
         childCwd: WORKTREE_ROOT,
         allowedRoots: ALLOWED_ROOTS,
-      }).allow,
-    ).toBe(true);
+      }).allow;
+    }
+
+    expect(glob("**/*.ts", { pattern: "**/*.ts", path: `${WORKTREE_ROOT}/src` })).toBe(true);
+    expect(glob("**/*.ts", { pattern: "**/*.ts", path: "src" })).toBe(true);
+
+    expect(glob("**/*.ts")).toBe(false);
+    expect(glob("**/*.ts", { pattern: "**/*.ts" })).toBe(false);
+    expect(glob("**/*", { pattern: "**/*", path: "/etc" })).toBe(false);
+    expect(glob("**/*", { pattern: "**/*", path: os.homedir() })).toBe(false);
+    expect(glob("../*", { pattern: "../*", path: WORKTREE_ROOT })).toBe(false);
+    expect(glob("/etc/*", { pattern: "/etc/*", path: WORKTREE_ROOT })).toBe(false);
+    expect(
+      glob("*.ts", { pattern: "*.ts", path: WORKTREE_ROOT, paths: [WORKTREE_ROOT, "/etc"] }),
+    ).toBe(false);
+  });
+
+  it("bubbles content search, with or without an input path", () => {
+    for (const toolName of ["grep", "search", undefined] as const) {
+      for (const input of [undefined, { pattern: "token" }, { pattern: "token", path: "src" }]) {
+        const res = evaluateScopedAutoApprove({
+          request: makeToolRequest(
+            { type: "search", query: "token", ...(toolName ? { toolName } : {}) },
+            { input },
+          ),
+          childCwd: WORKTREE_ROOT,
+          allowedRoots: ALLOWED_ROOTS,
+        });
+        expect(res.allow, `${toolName} ${JSON.stringify(input)}`).toBe(false);
+      }
+    }
+  });
+
+  it("bubbles reads that cover more than one file or have no clear target", () => {
+    function read(filePath: string, input?: PermissionRequest["input"]): boolean {
+      return evaluateScopedAutoApprove({
+        request: makeToolRequest({ type: "read", filePath }, { input }),
+        childCwd: WORKTREE_ROOT,
+        allowedRoots: ALLOWED_ROOTS,
+      }).allow;
+    }
+
+    expect(read("src/a.ts", { file_path: `${WORKTREE_ROOT}/src/a.ts` })).toBe(true);
+
+    expect(read("src/a.ts", { file_path: "/etc/passwd" })).toBe(false);
+    expect(read("src/a.ts", { paths: ["src/a.ts", "src/b.ts"] })).toBe(false);
+    expect(read("src/a.ts", { files: ["src/a.ts", "/etc/passwd"] })).toBe(false);
+    expect(read("src/a.ts", { file_path: { nested: "/etc/passwd" } })).toBe(false);
+    expect(read("src/*.ts")).toBe(false);
+    expect(read("src/[ab].ts")).toBe(false);
   });
 
   it("blocks path traversal, external files, web search, and secret reads", () => {

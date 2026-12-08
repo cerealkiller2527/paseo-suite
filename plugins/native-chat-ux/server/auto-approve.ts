@@ -167,76 +167,91 @@ function isBlockedPath(resolvedPath: string): boolean {
   return false;
 }
 
-function evaluatePathTool(
-  rawPath: unknown,
+const INPUT_PATH_KEY = /path|file|dir|cwd/i;
+const GLOB_CHARS = /[*?[\]{}]/;
+
+// Every path the raw tool input names, or null when one is not a plain string.
+function collectInputPaths(input: AgentPermissionRequest["input"]): string[] | null {
+  const out: string[] = [];
+  for (const [key, value] of Object.entries(input ?? {})) {
+    if (!INPUT_PATH_KEY.test(key)) continue;
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (typeof item !== "string") return null;
+      if (item.trim()) out.push(item);
+    }
+  }
+  return out;
+}
+
+// All candidates must resolve to one real path inside the roots; anything
+// covering several files or nothing we can pin down bubbles.
+function evaluateSingleTarget(
+  candidates: readonly string[],
   childCwd: string,
   roots: readonly string[],
   verb: string,
 ): ScopedAutoApproveDecision {
-  if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
-    return { allow: false, reason: `Missing file path for ${verb} request.` };
+  let target: ResolvedPath | null = null;
+  for (const candidate of candidates) {
+    const resolved = resolveTargetPath(candidate, childCwd);
+    if (!resolved || (target && resolved.real !== target.real)) {
+      return { allow: false, reason: `The ${verb} request must name exactly one path.` };
+    }
+    if (isBlockedPath(resolved.lexical)) {
+      return { allow: false, reason: `Sensitive path blocked: ${candidate}` };
+    }
+    target ??= resolved;
   }
-  const resolved = resolveTargetPath(rawPath, childCwd);
-  if (!resolved) {
-    return { allow: false, reason: `Unable to resolve path for ${verb}.` };
+  if (!target) {
+    return { allow: false, reason: `Missing path for ${verb} request.` };
   }
-  if (!isInsideAnyRoot(resolved.real, roots)) {
-    return { allow: false, reason: `Path escapes allowed workspace roots: ${rawPath}` };
+  if (!isInsideAnyRoot(target.real, roots)) {
+    return { allow: false, reason: `Path escapes allowed workspace roots: ${candidates[0]}` };
   }
-  if (isBlockedPath(resolved.real) || isBlockedPath(resolved.lexical)) {
-    return { allow: false, reason: `Sensitive or protected path blocked: ${rawPath}` };
+  if (isBlockedPath(target.real)) {
+    return { allow: false, reason: `Sensitive path blocked: ${candidates[0]}` };
   }
   return { allow: true, reason: `Allowed scoped ${verb} inside workspace roots.` };
 }
 
+function evaluateReadTool(
+  request: AgentPermissionRequest,
+  filePath: string,
+  childCwd: string,
+  roots: readonly string[],
+): ScopedAutoApproveDecision {
+  const inputPaths = collectInputPaths(request.input);
+  if (!inputPaths || typeof filePath !== "string" || GLOB_CHARS.test(filePath)) {
+    return { allow: false, reason: "Read target could not be pinned to one file." };
+  }
+  return evaluateSingleTarget([filePath, ...inputPaths], childCwd, roots, "read");
+}
+
 function evaluateSearchTool(
+  request: AgentPermissionRequest,
   detail: Extract<NonNullable<AgentPermissionRequest["detail"]>, { type: "search" }>,
   childCwd: string,
   roots: readonly string[],
 ): ScopedAutoApproveDecision {
-  if (detail.toolName === "web_search") {
-    return { allow: false, reason: "Web search is outside scoped workspace auto-approve." };
+  // Content search reads every file under its path, .env included, and no
+  // provider tells us it skips them. Only filename globs are auto-approved.
+  if (detail.toolName !== "glob") {
+    return { allow: false, reason: "Only filename globs are auto-approved." };
   }
-
-  const candidatePaths: string[] = [];
-  if (Array.isArray(detail.filePaths)) {
-    for (const p of detail.filePaths) {
-      if (typeof p === "string" && p.trim().length > 0) {
-        candidatePaths.push(p);
-      }
-    }
+  const query = detail.query.trim();
+  if (
+    query.startsWith("/") ||
+    query.startsWith("~") ||
+    /(^|[\\/])\.\.([\\/]|$)/.test(query) ||
+    isSensitiveFilename(path.basename(query))
+  ) {
+    return { allow: false, reason: "Glob pattern targets outside roots or sensitive files." };
   }
-  const extraRecord = detail as Record<string, unknown>;
-  for (const field of ["filePath", "path"]) {
-    const val = extraRecord[field];
-    if (typeof val === "string" && val.trim().length > 0) {
-      candidatePaths.push(val);
-    }
+  const inputPaths = collectInputPaths(request.input);
+  if (!inputPaths || inputPaths.length === 0) {
+    return { allow: false, reason: "Glob has no input path to check against the roots." };
   }
-
-  for (const candidate of candidatePaths) {
-    const decision = evaluatePathTool(candidate, childCwd, roots, "search");
-    if (!decision.allow) return decision;
-  }
-
-  const resolvedCwd = resolveTargetPath(childCwd, childCwd);
-  if (!resolvedCwd || !isInsideAnyRoot(resolvedCwd.real, roots)) {
-    return { allow: false, reason: "Search working directory is outside allowed roots." };
-  }
-
-  if (detail.toolName === "glob") {
-    const query = detail.query.trim();
-    if (
-      query.startsWith("/") ||
-      query.startsWith("~") ||
-      /(^|[\\/])\.\.([\\/]|$)/.test(query) ||
-      isSensitiveFilename(path.basename(query))
-    ) {
-      return { allow: false, reason: "Glob pattern targets outside roots or sensitive files." };
-    }
-  }
-
-  return { allow: true, reason: "Allowed scoped workspace search." };
+  return evaluateSingleTarget(inputPaths, childCwd, roots, "search");
 }
 
 function evaluateShellTool(
@@ -297,9 +312,9 @@ export function evaluateScopedAutoApprove(
   const detail = request.detail;
   switch (detail.type) {
     case "read":
-      return evaluatePathTool(detail.filePath, childCwd, roots, "read");
+      return evaluateReadTool(request, detail.filePath, childCwd, roots);
     case "search":
-      return evaluateSearchTool(detail, childCwd, roots);
+      return evaluateSearchTool(request, detail, childCwd, roots);
     case "shell":
       return evaluateShellTool(detail, childCwd, roots);
     // Edits and writes always bubble: every "safe file" list we tried leaked.
