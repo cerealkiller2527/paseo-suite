@@ -25,8 +25,8 @@ export function ChatUxSettingsScreen({ theme, layout }: PluginSurfaceProps) {
             disabled={!ready}
           />
           <SettingsSwitch
-            label="Default scoped auto-approve"
-            hint="Enable scoped auto-approval for workspace reads, edits, and read-only git on new parent chats. Test runs always ask."
+            label="Default scoped auto-approve (experimental)"
+            hint="Experimental. Auto-allow child file reads, filename searches, and git status or log inside the parent's workspace on new parent chats. Edits, content search, and commands always ask."
             value={values.defaultScopedAutoApprove}
             onValueChange={(defaultScopedAutoApprove) => updatePatch({ defaultScopedAutoApprove })}
             disabled={!ready}

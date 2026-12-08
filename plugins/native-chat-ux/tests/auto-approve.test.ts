@@ -4,6 +4,7 @@ import path from "node:path";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { evaluateScopedAutoApprove } from "../server/auto-approve";
+import { chatUxSettings, DEFAULT_CHAT_UX_SETTINGS } from "../shared/settings";
 import { PROJECT_CODE_COMMANDS } from "./project-code-commands";
 
 type PermissionRequest = PluginHookPayload<"agent.permission.before">["request"];
@@ -33,6 +34,14 @@ afterEach(() => {
 });
 
 describe("evaluateScopedAutoApprove", () => {
+  it("is off by default", () => {
+    expect(DEFAULT_CHAT_UX_SETTINGS.defaultScopedAutoApprove).toBe(false);
+    expect(chatUxSettings.schema.parse({}).defaultScopedAutoApprove).toBe(false);
+    expect(
+      chatUxSettings.schema.parse({ defaultScopedAutoApprove: "yes" }).defaultScopedAutoApprove,
+    ).toBe(false);
+  });
+
   it("allows reads and searches strictly inside allowed workspace roots", () => {
     expect(
       evaluateScopedAutoApprove({

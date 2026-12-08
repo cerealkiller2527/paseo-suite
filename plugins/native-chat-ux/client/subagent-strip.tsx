@@ -77,8 +77,8 @@ export function SubagentStrip(props: SubagentStripProps) {
 
       <SettingsCard>
         <SettingsSwitch
-          label="Scoped auto-approve"
-          hint="Auto-allow child reads, edits inside workspace roots, and safe test or git-status checks."
+          label="Scoped auto-approve (experimental)"
+          hint="Auto-allow child file reads, filename searches, and git status or log inside this chat's workspace. Edits, content search, and commands always ask."
           value={scopedAutoApprove}
           disabled={pendingAutoApprove}
           onValueChange={onToggleAutoApprove}
