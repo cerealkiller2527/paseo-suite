@@ -69,17 +69,20 @@ function createMockPaseo(overrides: { sendReject?: boolean } = {}) {
     ? vi.fn().mockRejectedValue(new Error("agent offline"))
     : vi.fn().mockResolvedValue(undefined);
 
+  const refreshSpy = vi.fn().mockResolvedValue(null);
+
   const paseo = {
     agents: {
       list: vi.fn().mockResolvedValue({ entries: [] }),
       ref: vi.fn(() => ({
         respondToPermission: respondSpy,
         send: sendSpy,
+        refresh: refreshSpy,
       })),
     },
   } as unknown as PaseoApi;
 
-  return { paseo, respondSpy, sendSpy };
+  return { paseo, respondSpy, sendSpy, refreshSpy };
 }
 
 function questionRequest(agent: PluginHookAgent, id: string) {
@@ -455,6 +458,32 @@ describe("orchestrator persistent question lifecycle", () => {
       expect(snap.questions[0]?.status).toBe("deferred");
     },
   );
+
+  it.each([
+    { name: "still pending", pending: [{ id: "req_1" }], status: "live" },
+    { name: "gone", pending: [], status: "deferred" },
+    { name: "unknown", pending: null, status: "live" },
+  ])("after a failed live submit, request $name means $status", async ({ pending, status }) => {
+    useTempHome();
+    const { paseo, respondSpy, refreshSpy } = createMockPaseo();
+    respondSpy.mockRejectedValue(new Error("socket closed"));
+    if (pending) {
+      refreshSpy.mockResolvedValue({ agent: { pendingPermissions: pending } });
+    } else {
+      refreshSpy.mockRejectedValue(new Error("daemon unreachable"));
+    }
+    const orchestrator = new ChatUxOrchestrator();
+    const agent = makeAgent("agt_flaky");
+    await orchestrator.handlePermissionBefore(questionRequest(agent, "req_1"), paseo);
+
+    const draft = { activeIndex: 0, selectedLabels: { H: ["Yes"] }, customText: {} };
+    const result = await orchestrator.submitQuestion(paseo, { key: "agt_flaky:req_1", draft });
+    expect(result).toEqual({ ok: false, mode: "permission", error: "socket closed" });
+
+    const snap = await orchestrator.buildSnapshot(paseo, "agt_flaky");
+    expect(snap.questions[0]?.status).toBe(status);
+    expect(snap.questions[0]?.draft).toEqual(draft);
+  });
 
   it("retains deferred questions if sending to chat fails", async () => {
     useTempHome();

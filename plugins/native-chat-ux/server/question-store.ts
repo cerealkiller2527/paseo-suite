@@ -33,6 +33,16 @@ export function toErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
+async function isRequestGone(paseo: PaseoApi, item: TrackedQuestionItem): Promise<boolean> {
+  try {
+    const result = await paseo.agents.ref(item.targetAgentId).refresh();
+    if (!result) return false;
+    return !result.agent.pendingPermissions.some((request) => request.id === item.requestId);
+  } catch {
+    return false;
+  }
+}
+
 export class QuestionStore {
   private readonly items = new Map<string, TrackedQuestionItem>();
 
@@ -202,11 +212,11 @@ export class QuestionStore {
         this.items.delete(key);
         return { ok: true, mode: "permission", targetAgentId: item.targetAgentId, changed: true };
       } catch (error) {
-        item.status = "deferred";
+        if (await isRequestGone(paseo, item)) item.status = "deferred";
         return {
           ok: false,
           mode: "permission",
-          error: toErrorMessage(error, "Live prompt expired; saved as deferred."),
+          error: toErrorMessage(error, "Failed to submit answers."),
           targetAgentId: item.targetAgentId,
           changed: true,
         };
