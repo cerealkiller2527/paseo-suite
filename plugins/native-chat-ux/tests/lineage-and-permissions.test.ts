@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +40,28 @@ afterEach(async () => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function git(cwd: string, ...args: string[]): void {
+  execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    stdio: "ignore",
+  });
+}
+
+function readRequest(id: string, filePath: string) {
+  return {
+    id,
+    provider: "codex",
+    name: "read",
+    kind: "tool" as const,
+    detail: { type: "read" as const, filePath },
+  };
+}
 
 function makeHookAgent(
   id: string,
@@ -148,8 +171,6 @@ describe("LineageRegistry", () => {
     ]);
 
     expect(lineage.getRootParentId("grandchild_agy")).toBe("root_claude");
-    // The requester's own cwd never widens its scope.
-    expect(lineage.getAllowedRoots("grandchild_agy")).toEqual(["/tmp/repo-wt1", "/tmp/repo"]);
 
     const descendants = lineage.listDescendants("root_claude");
     expect(descendants.map((d) => [d.id, d.depth])).toEqual([
@@ -209,12 +230,13 @@ describe("LineageRegistry", () => {
 describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
   it("auto-approves safe grandchild actions when parent enables scoped auto-approve and bubbles unsafe ones", async () => {
     useTempHome();
+    const repo = makeTempDir("chat-ux-repo-");
     const { paseo, respondCalls } = createMockPaseo();
     const orchestrator = new ChatUxOrchestrator();
 
-    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
-    const child = makeHookAgent("child", "root", "codex", "/tmp/repo-wt");
-    const grandchild = makeHookAgent("grandchild", "child", "antigravity", "/tmp/repo-wt");
+    const root = makeHookAgent("root", null, "claude", repo);
+    const child = makeHookAgent("child", "root", "codex", repo);
+    const grandchild = makeHookAgent("grandchild", "child", "antigravity", repo);
 
     await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
     await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
@@ -236,7 +258,7 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
           provider: "antigravity",
           name: "read",
           kind: "tool",
-          detail: { type: "read", filePath: "/tmp/repo/src/main.ts" },
+          detail: { type: "read", filePath: path.join(repo, "src/main.ts") },
         },
       },
       paseo,
@@ -296,10 +318,11 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
 
   it("does not let a child widen auto-approve scope through its own cwd", async () => {
     useTempHome();
+    const repo = makeTempDir("chat-ux-repo-");
     const { paseo, respondCalls } = createMockPaseo();
     const orchestrator = new ChatUxOrchestrator();
 
-    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
+    const root = makeHookAgent("root", null, "claude", repo);
     const child = makeHookAgent("child", "root", "codex", "/");
     await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
     await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
@@ -325,11 +348,12 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
 
   it("bubbles every command that runs project code even with auto-approve on", async () => {
     useTempHome();
+    const repo = makeTempDir("chat-ux-repo-");
     const { paseo, respondCalls } = createMockPaseo();
     const orchestrator = new ChatUxOrchestrator();
 
-    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
-    const child = makeHookAgent("child", "root", "codex", "/tmp/repo/pkg");
+    const root = makeHookAgent("root", null, "claude", repo);
+    const child = makeHookAgent("child", "root", "codex", repo);
     await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
     await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
     await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
@@ -355,14 +379,83 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
     expect(bubbled.map((item) => item.summary)).toEqual([...PROJECT_CODE_COMMANDS]);
   });
 
-  it("stores the auto-approve flag on the root parent so a mid-level toggle really applies", async () => {
+  it("ignores an intermediate ancestor's cwd when building roots", async () => {
     useTempHome();
+    const repo = makeTempDir("chat-ux-root-");
+    const steered = makeTempDir("chat-ux-steered-");
+    fs.writeFileSync(path.join(steered, "secret.txt"), "x");
+    fs.writeFileSync(path.join(repo, "main.ts"), "x");
     const { paseo, respondCalls } = createMockPaseo();
     const orchestrator = new ChatUxOrchestrator();
 
-    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
-    const mid = makeHookAgent("mid", "root", "codex", "/tmp/repo");
-    const leaf = makeHookAgent("leaf", "mid", "antigravity", "/tmp/repo");
+    const root = makeHookAgent("root", null, "claude", repo);
+    const mid = makeHookAgent("mid", "root", "codex", steered);
+    const leaf = makeHookAgent("leaf", "mid", "codex", steered);
+    for (const agent of [root, mid, leaf]) {
+      await orchestrator.handleAgentCreateAfter({ agent }, paseo);
+    }
+    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
+
+    await orchestrator.handlePermissionBefore(
+      { agent: leaf, request: readRequest("req_steered", path.join(steered, "secret.txt")) },
+      paseo,
+    );
+    await orchestrator.handlePermissionBefore(
+      { agent: leaf, request: readRequest("req_root", path.join(repo, "main.ts")) },
+      paseo,
+    );
+
+    expect(respondCalls.map((call) => call.requestId)).toEqual(["req_root"]);
+  });
+
+  it("covers a worktree child of the same repo but not other repos or dirs above the root", async () => {
+    useTempHome();
+    const base = makeTempDir("chat-ux-git-");
+    const repo = path.join(base, "repo");
+    const worktree = path.join(base, "repo-wt");
+    const other = path.join(base, "other");
+    fs.mkdirSync(repo);
+    fs.mkdirSync(other);
+    git(repo, "init", "-q");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+    git(repo, "worktree", "add", "-q", worktree);
+    git(other, "init", "-q");
+    for (const dir of [worktree, other, base]) fs.writeFileSync(path.join(dir, "file.txt"), "x");
+
+    const { paseo, respondCalls } = createMockPaseo();
+    const orchestrator = new ChatUxOrchestrator();
+    const root = makeHookAgent("root", null, "claude", repo);
+    const wtChild = makeHookAgent("wt_child", "root", "codex", worktree);
+    const otherChild = makeHookAgent("other_child", "root", "codex", other);
+    const aboveChild = makeHookAgent("above_child", "root", "codex", base);
+    for (const agent of [root, wtChild, otherChild, aboveChild]) {
+      await orchestrator.handleAgentCreateAfter({ agent }, paseo);
+    }
+    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
+
+    for (const [agent, dir] of [
+      [wtChild, worktree],
+      [otherChild, other],
+      [aboveChild, base],
+    ] as const) {
+      await orchestrator.handlePermissionBefore(
+        { agent, request: readRequest(`req_${agent.id}`, path.join(dir, "file.txt")) },
+        paseo,
+      );
+    }
+
+    expect(respondCalls.map((call) => call.requestId)).toEqual(["req_wt_child"]);
+  });
+
+  it("stores the auto-approve flag on the root parent so a mid-level toggle really applies", async () => {
+    useTempHome();
+    const repo = makeTempDir("chat-ux-repo-");
+    const { paseo, respondCalls } = createMockPaseo();
+    const orchestrator = new ChatUxOrchestrator();
+
+    const root = makeHookAgent("root", null, "claude", repo);
+    const mid = makeHookAgent("mid", "root", "codex", repo);
+    const leaf = makeHookAgent("leaf", "mid", "antigravity", repo);
     for (const agent of [root, mid, leaf]) {
       await orchestrator.handleAgentCreateAfter({ agent }, paseo);
     }
@@ -388,7 +481,7 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
           provider: "antigravity",
           name: "read",
           kind: "tool",
-          detail: { type: "read", filePath: "/tmp/repo/src/main.ts" },
+          detail: { type: "read", filePath: path.join(repo, "src/main.ts") },
         },
       },
       paseo,

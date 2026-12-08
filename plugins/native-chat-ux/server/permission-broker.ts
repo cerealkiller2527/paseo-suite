@@ -1,7 +1,6 @@
 import type { PluginHandlerContext, PluginHookPayload } from "@getpaseo/plugin/server";
 import type { BubbledPermissionItem } from "../shared/contracts";
 import { evaluateScopedAutoApprove } from "./auto-approve";
-import type { LineageRegistry } from "./lineage";
 import { toErrorMessage } from "./question-store";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -105,18 +104,17 @@ export class PermissionBroker {
 
   async handleChildPermissionBefore(options: {
     paseo: PaseoApi;
-    lineage: LineageRegistry;
     payload: PermissionBeforePayload;
+    allowedRoots: () => Promise<readonly string[]>;
     rootParentId: string;
     defaultAutoApprove: boolean;
     bubbleChildPermissions: boolean;
   }): Promise<boolean> {
-    const { paseo, lineage, payload, rootParentId, defaultAutoApprove, bubbleChildPermissions } =
-      options;
+    const { paseo, payload, rootParentId, defaultAutoApprove, bubbleChildPermissions } = options;
     const { agent, request } = payload;
 
     if (this.isAutoApproveEnabled(rootParentId, defaultAutoApprove)) {
-      const allowedRoots = lineage.getAllowedRoots(agent.id);
+      const allowedRoots = await options.allowedRoots();
       const decision = evaluateScopedAutoApprove({ request, childCwd: agent.cwd, allowedRoots });
       if (decision.allow) {
         try {

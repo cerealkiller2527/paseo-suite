@@ -7,6 +7,7 @@ import { PermissionBroker } from "./permission-broker";
 import { loadPersistedState, savePersistedState } from "./persist";
 import { QuestionStore, toErrorMessage } from "./question-store";
 import { AgentStreamBus, defaultExecFile, type ExecFileFn } from "./stream-bus";
+import { WorkspaceRoots } from "./workspace-roots";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type Hook<Name extends keyof PluginHooks> = PluginHookPayload<Name>;
@@ -24,6 +25,7 @@ export class ChatUxOrchestrator {
   private readonly permissionBroker: PermissionBroker;
   private readonly questionStore: QuestionStore;
   private readonly execFile: ExecFileFn;
+  private readonly workspaceRoots: WorkspaceRoots;
 
   private settings: ChatUxSettings = DEFAULT_CHAT_UX_SETTINGS;
   private initPromise: Promise<void> | null = null;
@@ -33,6 +35,7 @@ export class ChatUxOrchestrator {
     const now = options.now ?? Date.now;
     this.execFile = options.execFile ?? defaultExecFile;
     this.permissionBroker = new PermissionBroker(now);
+    this.workspaceRoots = new WorkspaceRoots(this.execFile, now);
     this.questionStore = new QuestionStore(now);
   }
 
@@ -157,8 +160,9 @@ export class ChatUxOrchestrator {
 
     const bubbled = await this.permissionBroker.handleChildPermissionBefore({
       paseo,
-      lineage: this.lineage,
       payload,
+      allowedRoots: () =>
+        this.workspaceRoots.resolve(this.lineage.getNode(rootParentId)?.cwd, agent.cwd),
       rootParentId,
       defaultAutoApprove: this.settings.defaultScopedAutoApprove,
       bubbleChildPermissions: this.settings.bubbleChildPermissions,

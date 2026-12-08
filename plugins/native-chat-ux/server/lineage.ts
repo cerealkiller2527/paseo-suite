@@ -157,17 +157,6 @@ export class LineageRegistry {
     return chain[chain.length - 1] ?? agentId;
   }
 
-  // Only ancestors count: a child picks its own cwd, so trusting it would let
-  // a child started in / or $HOME approve anything.
-  getAllowedRoots(agentId: string): string[] {
-    const roots: string[] = [];
-    for (const id of this.getAncestorIds(agentId).slice(1)) {
-      const cwd = this.nodes.get(id)?.cwd.trim();
-      if (cwd && !roots.includes(cwd)) roots.push(cwd);
-    }
-    return roots;
-  }
-
   listDescendants(rootAgentId: string): SubagentItem[] {
     const results: SubagentItem[] = [];
     const visited = new Set<string>([rootAgentId]);
