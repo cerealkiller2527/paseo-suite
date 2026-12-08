@@ -48,20 +48,25 @@ npm run sync:kit       # Sync templates/paseo-kit/theme.ts into plugins/*/client
    Use 1-2 line conventional commits (`feat:`, `fix:`, `bug:`, `docs:`, `chore:`, `ci:`), short _why_-only comments, and no `Co-Authored-By` trailers. See `docs/codebase-standard.md`.
 
 7. **Edit the Master Plan in place.**
-   When scope, plugin boundaries, or sprint priorities change, update `docs/MASTER-PLAN.md` in place. Never tack append-only changelogs onto the bottom.
+   When scope, plugin boundaries, or milestone priorities change, update `docs/MASTER-PLAN.md` in place. Never tack append-only changelogs onto the bottom.
 
 8. **Do not reinvent Paseo core features.**
-   Before starting any sprint or story, check `gh api repos/getpaseo/paseo/releases/latest` and `@getpaseo/plugin` types so we skip or remove anything Paseo already added natively.
+   Before starting any milestone or story, check `gh api repos/getpaseo/paseo/releases/latest` and `@getpaseo/plugin` types so we skip or remove anything Paseo already added natively.
 
 ## Task-to-doc routing
 
-| If you are working on                                       | Read first                      |
-| ----------------------------------------------------------- | ------------------------------- |
-| Roadmap, plugin boundaries, or sprint scope                 | `docs/MASTER-PLAN.md`           |
-| Plugin folder structure, TS style, or PR reviews            | `docs/codebase-standard.md`     |
-| UI surfaces, spacing, typography, or colors                 | `docs/design-system.md`         |
-| Unit tests, UI failure states, or PR QA evidence            | `docs/testing-and-qa.md`        |
-| Reference patterns from Codex, OpenCode, Claude, Zed, Paseo | `docs/references.md`            |
-| Installed third-party plugin overlap or retirement order    | `docs/plugin-audit.md`          |
-| Worktree workflow, branches, and live `qa-mount.sh` testing | `docs/worktrees-and-sprints.md` |
-| Paseo SDK version and DOM selector contracts                | `docs/paseo-compatibility.md`   |
+| If you are working on                                       | Read first                             |
+| ----------------------------------------------------------- | -------------------------------------- |
+| Roadmap, plugin boundaries, or milestone scope              | `docs/MASTER-PLAN.md`                  |
+| Plugin folder structure, TS style, or PR reviews            | `docs/codebase-standard.md`            |
+| UI surfaces, spacing, typography, or colors                 | `docs/design-system.md`                |
+| Unit tests, UI failure states, or PR QA evidence            | `docs/testing-and-qa.md`               |
+| Reference patterns from Codex, OpenCode, Claude, Zed, Paseo | `docs/references.md`                   |
+| Plugin catalog, third-party overlap, or retirement order    | `docs/plugins.md`                      |
+| Starting a plugin or non-trivial feature (research first)   | `docs/standards/research.md`           |
+| Past research notes and the ones we still owe               | `docs/research/README.md`              |
+| Why something was decided                                   | `docs/decisions/README.md`             |
+| Definition of ready and done, branch names                  | `docs/standards/definition-of-done.md` |
+| Something Paseo core would need to change                   | `docs/upstream.md`                     |
+| Worktree workflow, branches, and live `qa-mount.sh` testing | `docs/worktrees-and-sprints.md`        |
+| Paseo SDK version and DOM selector contracts                | `docs/paseo-compatibility.md`          |
