@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View, type PressableStateCallbackType } fr
 import {
   getDraftCustomText,
   getDraftSelectedLabels,
+  getQuestionDraftKeys,
   isQuestionItemAnswered,
   type QuestionDraft,
   type QuestionItem,
@@ -35,17 +36,12 @@ export interface StepTabEntry {
 }
 
 export function buildStepEntries(questions: readonly QuestionItem[]): StepTabEntry[] {
-  const counts = new Map<string, number>();
-  return questions.map((question, stepIndex) => {
-    const base = question.id ?? question.header;
-    const seen = (counts.get(base) ?? 0) + 1;
-    counts.set(base, seen);
-    return {
-      stepKey: seen === 1 ? base : `${base}#${seen}`,
-      stepIndex,
-      question,
-    };
-  });
+  const keys = getQuestionDraftKeys(questions);
+  return questions.map((question, stepIndex) => ({
+    stepKey: keys[stepIndex] ?? String(stepIndex),
+    stepIndex,
+    question,
+  }));
 }
 
 export function QuestionStepTabs({
@@ -64,14 +60,15 @@ export function QuestionStepTabs({
   onSelectStep(index: number): void;
 }) {
   const { colors } = theme;
+  const questions = steps.map((step) => step.question);
   return (
     <View style={styles.tabRow}>
       {steps.map((step) => {
         const active = step.stepIndex === activeIndex;
         const answered = isQuestionItemAnswered(
           step.question,
-          getDraftSelectedLabels(step.question, step.stepIndex, draft),
-          getDraftCustomText(step.question, step.stepIndex, draft),
+          getDraftSelectedLabels(questions, step.stepIndex, draft),
+          getDraftCustomText(questions, step.stepIndex, draft),
         );
         return (
           <Pressable

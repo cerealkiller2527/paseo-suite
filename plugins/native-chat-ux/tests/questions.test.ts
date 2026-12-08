@@ -17,6 +17,8 @@ import {
   buildQuestionAnswers,
   createEmptyQuestionDraft,
   formatDeferredAnswersMarkdown,
+  getDraftSelectedLabels,
+  getQuestionDraftKeys,
   isQuestionItemAnswered,
   parseQuestionItems,
   shouldSubmitEmptyOnDismiss,
@@ -189,19 +191,46 @@ describe("question parsing and answer builders", () => {
 
     // Draft mutation helpers enforce single-select vs multi-select semantics.
     let mutDraft = createEmptyQuestionDraft();
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[0]!, "React");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 0, "React");
     expect(mutDraft.selectedLabels.Framework).toEqual(["React"]);
-    mutDraft = applyCustomTextToDraft(mutDraft, items[0]!, "Svelte");
+    mutDraft = applyCustomTextToDraft(mutDraft, items, 0, "Svelte");
     expect(mutDraft.selectedLabels.Framework).toEqual([]);
     expect(mutDraft.customText.Framework).toBe("Svelte");
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[0]!, "Vue");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 0, "Vue");
     expect(mutDraft.selectedLabels.Framework).toEqual(["Vue"]);
     expect(mutDraft.customText.Framework).toBeUndefined();
 
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[1]!, "Lint");
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[1]!, "Types");
-    mutDraft = applyOptionToggleToDraft(mutDraft, items[1]!, "Lint");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 1, "Lint");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 1, "Types");
+    mutDraft = applyOptionToggleToDraft(mutDraft, items, 1, "Lint");
     expect(mutDraft.selectedLabels.Checks).toEqual(["Types"]);
+  });
+
+  it("keeps drafts and answers apart when questions share a header", () => {
+    const items = parseQuestionItems({
+      questions: [
+        { header: "Env", question: "Build env?", options: [{ label: "A" }, { label: "B" }] },
+        { header: "Env", question: "Deploy env?", options: [{ label: "A" }, { label: "B" }] },
+      ],
+    });
+    expect(getQuestionDraftKeys(items)).toEqual(["Env", "Env#2"]);
+
+    let draft = applyOptionToggleToDraft(createEmptyQuestionDraft(), items, 0, "A");
+    expect(getDraftSelectedLabels(items, 1, draft)).toEqual([]);
+    expect(areAllQuestionsAnswered(items, draft)).toBe(false);
+    draft = applyOptionToggleToDraft(draft, items, 1, "B");
+    expect(getDraftSelectedLabels(items, 0, draft)).toEqual(["A"]);
+
+    // The question-text keys are how Claude tells duplicate headers apart.
+    expect(buildQuestionAnswers(items, draft)).toEqual({
+      Env: "A",
+      "Env#2": "B",
+      "Build env?": "A",
+      "Deploy env?": "B",
+    });
+    const md = formatDeferredAnswersMarkdown("Envs", items, draft);
+    expect(md).toContain("- **Env** (Build env?): A");
+    expect(md).toContain("- **Env** (Deploy env?): B");
   });
 
   it("detects shouldSubmitEmptyOnDismiss only when every question is optional free text", () => {

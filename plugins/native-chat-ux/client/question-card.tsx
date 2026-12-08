@@ -69,8 +69,8 @@ export function QuestionCard({
 
   if (!activeQuestion) return null;
 
-  const selectedLabels = getDraftSelectedLabels(activeQuestion, safeIndex, draft);
-  const customText = getDraftCustomText(activeQuestion, safeIndex, draft);
+  const selectedLabels = getDraftSelectedLabels(item.questions, safeIndex, draft);
+  const customText = getDraftCustomText(item.questions, safeIndex, draft);
   const canSubmit = areAllQuestionsAnswered(item.questions, draft) && !pending;
   const isDeferred = item.status === "deferred";
   const dismissLabel = resolveDismissText(item, activeQuestion);
@@ -87,12 +87,12 @@ export function QuestionCard({
 
   const toggleOption = (label: string) => {
     if (!pending) {
-      commitDraft(applyOptionToggleToDraft(draft, activeQuestion, label));
+      commitDraft(applyOptionToggleToDraft(draft, item.questions, safeIndex, label));
     }
   };
 
   const handleCustomTextChange = (text: string) => {
-    commitDraft(applyCustomTextToDraft(draft, activeQuestion, text), 300);
+    commitDraft(applyCustomTextToDraft(draft, item.questions, safeIndex, text), 300);
   };
 
   const handleSubmit = () => {
