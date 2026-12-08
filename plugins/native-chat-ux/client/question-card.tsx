@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View, type PressableStateCallbackType } from "react-native";
 import type { TrackedQuestionItem } from "../shared/contracts";
 import {
@@ -13,6 +13,7 @@ import {
   type QuestionDraft,
   type QuestionItem,
 } from "../shared/questions";
+import { createDebouncedSave, unsavedDraft } from "./draft-sync";
 import { buildStepEntries, QuestionOptionsEditor, QuestionStepTabs } from "./question-options";
 import { raised, tint } from "./theme";
 
@@ -53,23 +54,14 @@ export function QuestionCard({
   onOpenAgent,
 }: QuestionCardProps) {
   const { colors } = theme;
-  const [localDraft, setLocalDraft] = useState<{
-    baseUpdatedAt: number;
-    draft: QuestionDraft;
-  } | null>(null);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [localDraft, setLocalDraft] = useState<QuestionDraft | null>(null);
+  const [saver] = useState(createDebouncedSave);
 
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-    };
-  }, []);
+  useEffect(() => saver.flush, [saver]);
 
-  const draft =
-    localDraft && localDraft.baseUpdatedAt === item.updatedAt ? localDraft.draft : item.draft;
+  const unsaved = unsavedDraft(localDraft, item.draft);
+  if (unsaved !== localDraft) setLocalDraft(unsaved);
+  const draft = unsaved ?? item.draft;
   const questionCount = item.questions.length;
   const safeIndex = Math.min(Math.max(0, draft.activeIndex), Math.max(0, questionCount - 1));
   const activeQuestion = item.questions[safeIndex];
@@ -84,18 +76,12 @@ export function QuestionCard({
   const dismissLabel = resolveDismissText(item, activeQuestion);
 
   const commitDraft = (nextDraft: QuestionDraft, debounceMs = 0) => {
-    setLocalDraft({ baseUpdatedAt: item.updatedAt, draft: nextDraft });
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    setLocalDraft(nextDraft);
     if (debounceMs > 0) {
-      saveTimerRef.current = setTimeout(() => {
-        saveTimerRef.current = null;
-        onSaveDraft(item.key, nextDraft);
-      }, debounceMs);
+      saver.schedule(() => onSaveDraft(item.key, nextDraft), debounceMs);
       return;
     }
+    saver.cancel();
     onSaveDraft(item.key, nextDraft);
   };
 
@@ -110,10 +96,7 @@ export function QuestionCard({
   };
 
   const handleSubmit = () => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    saver.cancel();
     onSubmit(item.key, draft);
   };
 
