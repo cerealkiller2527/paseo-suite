@@ -345,7 +345,7 @@ describe("orchestrator persistent question lifecycle", () => {
     expect(afterSubmit.questions).toHaveLength(0);
   });
 
-  it("submits live questions via respondToPermission and skips optional ones on dismiss", async () => {
+  it("submits live questions via respondToPermission and handles explicit dismiss vs external deny", async () => {
     useTempHome();
     const { paseo, respondSpy } = createMockPaseo();
     const orchestrator = new ChatUxOrchestrator();
@@ -396,6 +396,16 @@ describe("orchestrator persistent question lifecycle", () => {
       },
     });
 
+    // External deny keeps question as deferred, while explicit dismiss removes it.
+    await orchestrator.handlePermissionBefore(questionRequest(agent, "req_deny"), paseo);
+    await orchestrator.handlePermissionAfter(
+      { agent, requestId: "req_deny", resolution: { behavior: "deny", message: "Interrupted" } },
+      paseo,
+    );
+    expect((await orchestrator.buildSnapshot(paseo, "agt_1")).questions[0]?.status).toBe(
+      "deferred",
+    );
+
     await orchestrator.handlePermissionBefore(
       {
         agent,
@@ -425,37 +435,27 @@ describe("orchestrator persistent question lifecycle", () => {
     });
   });
 
-  it.each([
-    { behavior: "deny", message: "Dismissed by user" },
-    { behavior: "deny", message: "Denied by user" },
-    { behavior: "deny" },
-  ] as const)("removes a question denied outside the tray: %o", async (resolution) => {
-    useTempHome();
-    const { paseo } = createMockPaseo();
-    const orchestrator = new ChatUxOrchestrator();
-    const agent = makeAgent("agt_deny");
-    await orchestrator.handlePermissionBefore(questionRequest(agent, "req_1"), paseo);
-
-    await orchestrator.handlePermissionAfter({ agent, requestId: "req_1", resolution }, paseo);
-    expect((await orchestrator.buildSnapshot(paseo, "agt_deny")).questions).toHaveLength(0);
-  });
-
-  it.each(["Permission request canceled", "Interrupted"])(
-    "leaves a question for turn.before to defer when the daemon cancels it: %s",
+  it.each(["Dismissed by user", "Permission request canceled", "anything else", undefined])(
+    "keeps an externally denied question as deferred and dismisses it without an rpc: %s",
     async (message) => {
       useTempHome();
-      const { paseo } = createMockPaseo();
+      const { paseo, respondSpy } = createMockPaseo();
       const orchestrator = new ChatUxOrchestrator();
-      const agent = makeAgent("agt_cancel");
+      const agent = makeAgent("agt_deny");
       await orchestrator.handlePermissionBefore(questionRequest(agent, "req_1"), paseo);
 
       await orchestrator.handlePermissionAfter(
         { agent, requestId: "req_1", resolution: { behavior: "deny", message } },
         paseo,
       );
-      await orchestrator.handleTurnBefore({ agent, turnId: "t2" }, paseo);
-      const snap = await orchestrator.buildSnapshot(paseo, "agt_cancel");
+      const snap = await orchestrator.buildSnapshot(paseo, "agt_deny");
       expect(snap.questions[0]?.status).toBe("deferred");
+
+      expect(await orchestrator.dismissQuestion(paseo, { key: "agt_deny:req_1" })).toEqual({
+        ok: true,
+      });
+      expect(respondSpy).not.toHaveBeenCalled();
+      expect((await orchestrator.buildSnapshot(paseo, "agt_deny")).questions).toHaveLength(0);
     },
   );
 
