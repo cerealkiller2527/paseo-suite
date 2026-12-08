@@ -116,7 +116,7 @@ export class PermissionBroker {
     const { agent, request } = payload;
 
     if (this.isAutoApproveEnabled(rootParentId, defaultAutoApprove)) {
-      const allowedRoots = lineage.getAllowedRoots(agent.id, agent.cwd);
+      const allowedRoots = lineage.getAllowedRoots(agent.id);
       const decision = evaluateScopedAutoApprove({ request, childCwd: agent.cwd, allowedRoots });
       if (decision.allow) {
         try {

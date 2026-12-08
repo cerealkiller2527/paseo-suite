@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import os from "node:os";
+import path from "node:path";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import { evaluateScopedAutoApprove } from "../server/auto-approve";
 
@@ -281,6 +283,18 @@ describe("evaluateScopedAutoApprove", () => {
         allowedRoots: ALLOWED_ROOTS,
       }).allow,
     ).toBe(false);
+  });
+
+  it("ignores filesystem-root and home-directory roots", () => {
+    for (const root of ["/", os.homedir()]) {
+      expect(
+        evaluateScopedAutoApprove({
+          request: makeToolRequest({ type: "read", filePath: path.join(root, "x/notes.md") }),
+          childCwd: root,
+          allowedRoots: [root],
+        }).allow,
+      ).toBe(false);
+    }
   });
 
   it("rejects non-tool requests and unsupported tool detail types", () => {

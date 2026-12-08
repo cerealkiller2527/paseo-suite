@@ -147,11 +147,8 @@ describe("LineageRegistry", () => {
     ]);
 
     expect(lineage.getRootParentId("grandchild_agy")).toBe("root_claude");
-    expect(lineage.getAllowedRoots("grandchild_agy")).toEqual([
-      "/tmp/repo-wt2",
-      "/tmp/repo-wt1",
-      "/tmp/repo",
-    ]);
+    // The requester's own cwd never widens its scope.
+    expect(lineage.getAllowedRoots("grandchild_agy")).toEqual(["/tmp/repo-wt1", "/tmp/repo"]);
 
     const descendants = lineage.listDescendants("root_claude");
     expect(descendants.map((d) => [d.id, d.depth])).toEqual([
@@ -294,6 +291,32 @@ describe("Orchestrator auto-approve, bubbling, and lifecycle hooks", () => {
     expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(0);
 
     unsub();
+  });
+
+  it("does not let a child widen auto-approve scope through its own cwd", async () => {
+    useTempHome();
+    const { paseo, respondCalls } = createMockPaseo();
+    const orchestrator = new ChatUxOrchestrator();
+
+    const root = makeHookAgent("root", null, "claude", "/tmp/repo");
+    const child = makeHookAgent("child", "root", "codex", "/");
+    await orchestrator.handleAgentCreateAfter({ agent: root }, paseo);
+    await orchestrator.handleAgentCreateAfter({ agent: child }, paseo);
+    await orchestrator.setAutoApprove(paseo, { agentId: "root", enabled: true });
+
+    for (const [id, detail] of [
+      ["req_read", { type: "read", filePath: "/etc/hosts" }],
+      ["req_write", { type: "write", filePath: "/usr/local/bin/evil" }],
+      ["req_shell", { type: "shell", command: "git status" }],
+    ] as const) {
+      await orchestrator.handlePermissionBefore(
+        { agent: child, request: { id, provider: "codex", name: detail.type, kind: "tool", detail } },
+        paseo,
+      );
+    }
+
+    expect(respondCalls).toEqual([]);
+    expect((await orchestrator.buildSnapshot(paseo, "root")).bubbledPermissions).toHaveLength(3);
   });
 
   it("cleans up on close/archive, stops agents via CLI, and reports permission RPC errors", async () => {

@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 
@@ -104,6 +105,10 @@ function normalizeRoots(allowedRoots: readonly string[]): string[] {
       continue;
     }
     const resolved = path.resolve(trimmed);
+    // A whole filesystem or home directory is never a workspace.
+    if (resolved === path.parse(resolved).root || resolved === path.resolve(os.homedir())) {
+      continue;
+    }
     if (!seen.has(resolved)) {
       seen.add(resolved);
       out.push(resolved);

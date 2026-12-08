@@ -157,21 +157,13 @@ export class LineageRegistry {
     return chain[chain.length - 1] ?? agentId;
   }
 
-  getAllowedRoots(agentId: string, extraCwd?: string): string[] {
+  // Only ancestors count: a child picks its own cwd, so trusting it would let
+  // a child started in / or $HOME approve anything.
+  getAllowedRoots(agentId: string): string[] {
     const roots: string[] = [];
-    const seen = new Set<string>();
-
-    const addCwd = (cwd: string | undefined) => {
-      if (!cwd) return;
-      const trimmed = cwd.trim();
-      if (!trimmed || seen.has(trimmed)) return;
-      seen.add(trimmed);
-      roots.push(trimmed);
-    };
-
-    addCwd(extraCwd);
-    for (const id of this.getAncestorIds(agentId)) {
-      addCwd(this.nodes.get(id)?.cwd);
+    for (const id of this.getAncestorIds(agentId).slice(1)) {
+      const cwd = this.nodes.get(id)?.cwd.trim();
+      if (cwd && !roots.includes(cwd)) roots.push(cwd);
     }
     return roots;
   }
