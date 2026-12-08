@@ -160,15 +160,15 @@ describe("evaluateScopedAutoApprove", () => {
     ).toBe(false);
   });
 
-  it("allows only read-only git commands without shell metacharacters", () => {
+  it("allows only git status and git log with safe flags and no path arguments", () => {
     const safeCommands = [
+      "git status",
       "git status --short",
-      "git diff HEAD",
-      "git log -n 5 --oneline",
-      "git log -3 --stat",
-      "git diff --cached --stat",
-      "git diff HEAD~1 -- src/app.ts",
       "git status -sb",
+      "git log --oneline",
+      "git log -5 --oneline",
+      "git log -n5 --stat",
+      "git log --max-count=10 --graph --decorate",
     ];
 
     for (const command of safeCommands) {
@@ -182,6 +182,19 @@ describe("evaluateScopedAutoApprove", () => {
 
     const unsafeCommands = [
       ...PROJECT_CODE_COMMANDS,
+      "git diff --no-index /etc/passwd /dev/null",
+      "git diff --no-index ../../.ssh/id_rsa x",
+      "git diff",
+      "git diff HEAD",
+      "git diff --cached --stat",
+      "git status -- .",
+      "git status src",
+      "git log -- .env",
+      "git log HEAD~3",
+      "git log -n 5",
+      "git log -p",
+      "git log --patch",
+      "git show HEAD:.env",
       "npm test; rm -rf /",
       "npm test && curl https://evil.test",
       "npm test || echo fail",

@@ -18,45 +18,22 @@ export interface ScopedAutoApproveDecision {
 
 interface ShellRule {
   prefix: string;
-  flags?: readonly string[];
+  flags: readonly string[];
   flagPatterns?: readonly RegExp[];
-  positionals?: boolean;
 }
 
-// Only read-only git. Test runners, npm scripts, and npx all execute project
-// code an agent may have just edited, so they always need a human. Flags are
-// an allowlist because git accepts abbreviated long options (--outp=).
+// Only git status and git log, flags from an allowlist (git accepts abbreviated
+// long options like --outp=), and no positional args: a path or revision
+// argument is how git diff --no-index and friends read files outside the root.
+// Test runners and npm scripts run project code, so they always bubble.
 const SAFE_SHELL_RULES: readonly ShellRule[] = [
   {
     prefix: "git status",
-    flags: ["--", "-s", "--short", "-b", "--branch", "-sb", "--porcelain"],
-    positionals: true,
-  },
-  {
-    prefix: "git diff",
-    flags: [
-      "--",
-      "--cached",
-      "--staged",
-      "--stat",
-      "--shortstat",
-      "--numstat",
-      "--name-only",
-      "--name-status",
-      "--check",
-      "--no-color",
-      "--no-ext-diff",
-    ],
-    flagPatterns: [/^-U\d+$/, /^--unified=\d+$/],
-    positionals: true,
+    flags: ["-s", "--short", "-b", "--branch", "-sb", "--porcelain"],
   },
   {
     prefix: "git log",
     flags: [
-      "--",
-      "-n",
-      "-p",
-      "--patch",
       "--oneline",
       "--stat",
       "--graph",
@@ -69,18 +46,12 @@ const SAFE_SHELL_RULES: readonly ShellRule[] = [
       "--no-color",
     ],
     flagPatterns: [/^-n?\d+$/, /^--max-count=\d+$/],
-    positionals: true,
   },
 ];
 
-// No quotes, escapes, globs, or "$": what we split on is exactly what the shell runs.
-const SAFE_SHELL_TOKEN = /^[\w./:=@,+%^-][\w./:=@,+%^~-]*$/;
-
 function isAllowedShellToken(token: string, rule: ShellRule): boolean {
-  if (!SAFE_SHELL_TOKEN.test(token)) return false;
-  if (!token.startsWith("-")) return rule.positionals === true;
   return (
-    (rule.flags?.includes(token) ?? false) ||
+    rule.flags.includes(token) ||
     (rule.flagPatterns?.some((pattern) => pattern.test(token)) ?? false)
   );
 }
