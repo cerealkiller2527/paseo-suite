@@ -99,9 +99,10 @@ function readDraftValue<T>(
   questions: readonly QuestionItem[],
   index: number,
 ): T | undefined {
-  const qKey = getQuestionDraftKeys(questions)[index];
+  const keys = getQuestionDraftKeys(questions);
+  const qKey = keys[index];
   if (qKey !== undefined && Object.hasOwn(record, qKey)) return record[qKey];
-  return record[String(index)];
+  return keys.includes(String(index)) ? undefined : record[String(index)];
 }
 
 export function getDraftSelectedLabels(

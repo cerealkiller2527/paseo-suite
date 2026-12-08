@@ -274,6 +274,17 @@ describe("question parsing and answer builders", () => {
     expect(buildQuestionAnswers(items, draft)).toEqual({ Env: "A", Region: "C" });
   });
 
+  it("does not read another question's draft through the index fallback", () => {
+    const items = parseQuestionItems({
+      questions: [
+        { id: "1", header: "First", question: "A?", options: [{ label: "Yes" }] },
+        { header: "Second", question: "B?", options: [{ label: "Yes" }] },
+      ],
+    });
+    const draft = applyOptionToggleToDraft(createEmptyQuestionDraft(), items, 0, "Yes");
+    expect(getDraftSelectedLabels(items, 1, draft)).toEqual([]);
+  });
+
   it("detects shouldSubmitEmptyOnDismiss only when every question is optional free text", () => {
     const optionalTextOnly = parseQuestionItems({
       questions: [
