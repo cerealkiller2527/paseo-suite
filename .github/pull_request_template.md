@@ -17,5 +17,14 @@ Closes #
 
 - [ ] No unused helpers, wrappers, or runtime `dependencies` in `plugins/*/package.json`
 - [ ] Plain human comments and concise commits (no AI boilerplate)
-- [ ] Cross-provider peer review completed
-- [ ] Madhav live QA sign-off received
+
+## Done Checklist
+
+See `docs/standards/definition-of-done.md`.
+
+- [ ] Bugs: failing test written first
+- [ ] `npm run check` green
+- [ ] Under about 400 changed lines
+- [ ] Independent `/code-review` in a fresh context, findings fixed or filed
+- [ ] Lead live-tested in Paseo, screenshots attached
+- [ ] Madhav QA sign-off
