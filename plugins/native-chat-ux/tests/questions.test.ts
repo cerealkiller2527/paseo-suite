@@ -237,16 +237,41 @@ describe("question parsing and answer builders", () => {
     draft = applyOptionToggleToDraft(draft, items, 1, "B");
     expect(getDraftSelectedLabels(items, 0, draft)).toEqual(["A"]);
 
-    // The question-text keys are how Claude tells duplicate headers apart.
-    expect(buildQuestionAnswers(items, draft)).toEqual({
-      Env: "A",
-      "Env#2": "B",
-      "Build env?": "A",
-      "Deploy env?": "B",
-    });
+    // Paseo reads the header first, and Claude can also read the question text.
+    expect(buildQuestionAnswers(items, draft)).toEqual({ Env: "A", "Deploy env?": "B" });
     const md = formatDeferredAnswersMarkdown("Envs", items, draft);
     expect(md).toContain("- **Env** (Build env?): A");
     expect(md).toContain("- **Env** (Deploy env?): B");
+  });
+
+  it("sends no extra key when duplicate questions also share their text", () => {
+    const question = { header: "Env", question: "Which env?", options: [{ label: "A" }] };
+    const items = parseQuestionItems({
+      questions: [question, { ...question, options: [{ label: "B" }] }],
+    });
+    let draft = applyOptionToggleToDraft(createEmptyQuestionDraft(), items, 0, "A");
+    draft = applyOptionToggleToDraft(draft, items, 1, "B");
+
+    expect(buildQuestionAnswers(items, draft)).toEqual({ Env: "A" });
+    const md = formatDeferredAnswersMarkdown("Envs", items, draft);
+    expect(md).toContain("- **Env** (Which env?): A");
+    expect(md).toContain("- **Env** (Which env?): B");
+  });
+
+  it("does not use a question text that is another question's header as a key", () => {
+    const items = parseQuestionItems({
+      questions: [
+        { header: "Env", question: "Build?", options: [{ label: "A" }] },
+        { header: "Env", question: "Region", options: [{ label: "B" }] },
+        { header: "Region", question: "Where?", options: [{ label: "C" }] },
+      ],
+    });
+    let draft = createEmptyQuestionDraft();
+    draft = applyOptionToggleToDraft(draft, items, 0, "A");
+    draft = applyOptionToggleToDraft(draft, items, 1, "B");
+    draft = applyOptionToggleToDraft(draft, items, 2, "C");
+
+    expect(buildQuestionAnswers(items, draft)).toEqual({ Env: "A", Region: "C" });
   });
 
   it("detects shouldSubmitEmptyOnDismiss only when every question is optional free text", () => {
